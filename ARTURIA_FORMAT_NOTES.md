@@ -295,3 +295,7 @@ These files record sources only in the route key. The numeric `SideChain` select
 (index / 30) appears only when a source is used as a sidechain, so its full table
 still needs sidechain examples.
 
+A route created in the Pigments UI starts at depth +0.25 (stored `0.625`) and is
+written with an explicit `Amount`. This is distinct from the file default of 0.0
+(stored `0.5`), which is the case where the `Amount` key is omitted.
+
