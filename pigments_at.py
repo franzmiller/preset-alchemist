@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Convert Macro 1/MPE routes to AT in Pigments 7 PGTX presets and banks."""
+
+from __future__ import annotations
+
+import argparse
+import copy
+from dataclasses import dataclass
+import io
+import math
+from pathlib import Path, PurePosixPath
+import re
+import sys
+import zipfile
+
+
+PREFIX = b"22 serialization::archive 10 0 7 0 7 "
+PARAMETERS = re.compile(
+    rb" 0 0 0 7 0 0 0 0 0 0 (\d+) 0 0 0 "
+)
+ROUTE = re.compile(rb"^(Modulations_.+)_Macro 1_(Amount|SideChain|SideChainAmount|Activated)$")
+ASSET_PREFIX = b"22 serialization::archive 10 0 0 "
+
+
+class PresetError(ValueError):
+    pass
+
+
+class RouteConflict(PresetError):
+    pass
+
+
+@dataclass(frozen=True)
+class Field:
+    key: bytes
+    value: bytes
+    start: int
+    key_end: int
+    end: int
+
+
+class Reader:
+    def __init__(self, data: bytes, pos: int = 0):
+        self.data = data
+        self.pos = pos
+
+    def token(self) -> bytes:
+        end = self.data.find(b" ", self.pos)
+        if end < 0:
+            raise PresetError("Truncated archive")
+        value = self.data[self.pos:end]
+        self.pos = end + 1
+        return value
+
+    def number(self) -> int:
+        value = self.token()
+        if not value.isdigit():
+            raise PresetError("Invalid archive count or length")
+        return int(value)
+
+    def string(self) -> bytes:
+        length = self.number()
+        end = self.pos + length
+        if end >= len(self.data) or self.data[end:end + 1] != b" ":
+            raise PresetError("Invalid length-prefixed field")
+        value = self.data[self.pos:end]
+        self.pos = end + 1
+        return value
+
+
+def sized(value: bytes) -> bytes:
+    return str(len(value)).encode("ascii") + b" " + value
+
+
+def validate_assets(data: bytes, pos: int) -> int:
+    """Validate the optional exported asset archive without decoding audio data."""
+    if not data[pos:].strip():
+        return 0
+    if data[pos:pos + 1] != b"\n" or not data.startswith(ASSET_PREFIX, pos + 1):
+        raise PresetError("Unexpected trailing archive data")
+    reader = Reader(data, pos + 1 + len(ASSET_PREFIX))
+    count = reader.number()
+    if count > len(data) // 4:
+        raise PresetError("Invalid embedded asset count")
+    if count == 0:
+        if data[reader.pos:].strip() != b"1":
+            raise PresetError("Unrecognized empty asset archive")
+        return 0
+    # Collection item version, followed by first-pair serialization metadata.
+    if [reader.token() for _ in range(3)] != [b"1", b"0", b"1"]:
+        raise PresetError("Unrecognized embedded asset archive")
+    for index in range(count):
+        reader.string()  # Asset paths may repeat; preserve their order and bytes.
+        size = reader.number()
+        reader.pos += size
+        if reader.pos > len(data):
+            raise PresetError("Truncated embedded asset")
+        if index < count - 1:
+            if data[reader.pos:reader.pos + 1] != b" ":
+                raise PresetError("Invalid embedded asset separator")
+            reader.pos += 1
+    if data[reader.pos:].strip():
+        raise PresetError("Unexpected data after embedded assets")
+    return count
+
+
+@dataclass
+class Preset:
+    data: bytes
+    name: bytes
+    name_end: int
+    fields: list[Field]
+    binary_start: int
+    archive_end: int
+    asset_count: int
+
+    @classmethod
+    def parse(cls, data: bytes) -> Preset:
+        if not data.startswith(PREFIX):
+            raise PresetError("Unsupported format: expected a raw Pigments 7 preset")
+        reader = Reader(data, len(PREFIX))
+        name = reader.string()
+        name_end = reader.pos - 1
+        match = PARAMETERS.search(data)
+        if match is None or match.start() < name_end:
+            raise PresetError("Unrecognized parameter-table layout")
+        reader.pos = match.end()
+        fields = []
+        keys = set()
+        count = int(match[1])
+        if count > len(data) // 4:
+            raise PresetError("Invalid parameter count")
+        for _ in range(count):
+            start = reader.pos
+            key = reader.string()
+            key_end = reader.pos - 1
+            value = reader.token()
+            try:
+                valid = math.isfinite(float(value))
+            except ValueError:
+                valid = False
+            if not valid or key in keys:
+                raise PresetError("Invalid or duplicate numeric parameter")
+            keys.add(key)
+            fields.append(Field(key, value, start, key_end, reader.pos - 1))
+        binary_start = reader.pos
+        blob_count = reader.number()
+        if reader.token() != b"0" or blob_count > len(data) // 4:
+            raise PresetError("Unrecognized binary-table layout")
+        # Older archives serialize first-entry class metadata explicitly. Newer
+        # archives reuse registered metadata and omit these two zero tokens.
+        if data[reader.pos:reader.pos + 4] == b"0 0 ":
+            reader.pos += 4
+        blob_keys = set()
+        for index in range(blob_count):
+            key = reader.string()
+            if key in blob_keys:
+                raise PresetError("Duplicate binary parameter")
+            blob_keys.add(key)
+            length = reader.number()
+            end = reader.pos + length
+            if end > len(data):
+                raise PresetError("Truncated binary parameter")
+            reader.pos = end
+            if index < blob_count - 1:
+                if data[reader.pos:reader.pos + 1] != b" ":
+                    raise PresetError("Invalid binary parameter separator")
+                reader.pos += 1
+        asset_count = validate_assets(data, reader.pos)
+        return cls(data, name, name_end, fields, binary_start, reader.pos, asset_count)
+
+    def convert(self) -> tuple[bytes | None, list[str]]:
+        if self.name.endswith(b"_AT"):
+            return None, ["preset name already ends in _AT"]
+        keys = {field.key for field in self.fields}
+        at_destinations = {
+            key.rsplit(b"_AT_", 1)[0]
+            for key in keys if key.startswith(b"Modulations_") and b"_AT_" in key
+        }
+        edits = []
+        destinations = []
+        for field in self.fields:
+            match = ROUTE.fullmatch(field.key)
+            if match is None:
+                # Fail closed on newly encountered Macro 1 route properties.
+                if field.key.startswith(b"Modulations_") and b"_Macro 1_" in field.key:
+                    raise PresetError("Unsupported Macro 1 route property")
+                continue
+            target = match[1] + b"_AT_" + match[2]
+            if match[1] in at_destinations:
+                raise RouteConflict(
+                    "Existing AT assignment conflicts with "
+                    + field.key.decode("utf-8", errors="replace")
+                )
+            if match[2] == b"Amount":
+                destinations.append(match[1][len(b"Modulations_"):].decode("utf-8", errors="replace"))
+            elif match[1] + b"_Macro 1_Amount" not in keys:
+                raise PresetError("Macro 1 route property has no corresponding amount")
+            edits.append((field.start, field.key_end, sized(target)))
+        if not edits:
+            return None, ["no Macro 1 routes"]
+        edits.append((len(PREFIX), self.name_end, sized(self.name + b"_AT")))
+        result = self.data
+        for start, end, replacement in sorted(edits, reverse=True):
+            result = result[:start] + replacement + result[end:]
+        check = Preset.parse(result)
+        if check.data[check.binary_start:] != self.data[self.binary_start:]:
+            raise PresetError("Binary payload preservation check failed")
+        return result, destinations
+
+
+@dataclass
+class PackageResult:
+    data: bytes | None
+    converted: list[tuple[str, list[str]]]
+    skipped: list[tuple[str, str]]
+
+
+def safe_member_name(name: str) -> None:
+    parts = name.rstrip("/").split("/")
+    if not name or any(part in ("", ".", "..") for part in parts) or "\\" in name or ":" in name or "\x00" in name:
+        raise PresetError(f"Unsafe package member path: {name!r}")
+
+
+def convert_package(data: bytes, *, skip_conflicts: bool = False) -> PackageResult:
+    """Convert each preset in a PGTX ZIP, retaining its embedded resources.
+
+    Output contains converted presets only. Unchanged presets are omitted to avoid
+    reimporting original names. Bank names and unrelated resource entries remain.
+    A conflict aborts the whole package unless skip_conflicts is explicitly set.
+    """
+    converted = []
+    skipped = []
+    buffer = io.BytesIO()
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(buffer, "w") as target:
+            source_names = set()
+            target_names = set()
+            found_presets = 0
+            target.comment = source.comment
+            for info in source.infolist():
+                safe_member_name(info.filename)
+                folded = info.filename.casefold()
+                if folded in source_names:
+                    raise PresetError(f"Duplicate package member: {info.filename}")
+                source_names.add(folded)
+                if info.flag_bits & 1:
+                    raise PresetError("Encrypted PGTX packages are unsupported")
+                payload = source.read(info)  # Also checks each input member's CRC.
+                destination = info.filename
+                parts = PurePosixPath(info.filename).parts
+                is_preset = len(parts) == 4 and parts[:2] in (
+                    ("Pigments", "User"), ("Pigments", "Factory")
+                ) and not info.is_dir()
+                if is_preset:
+                    found_presets += 1
+                    preset = Preset.parse(payload)
+                    try:
+                        result, routes = preset.convert()
+                    except RouteConflict as exc:
+                        if not skip_conflicts:
+                            raise RouteConflict(f"{info.filename}: {exc}") from exc
+                        skipped.append((info.filename, str(exc)))
+                        continue
+                    if result is None:
+                        skipped.append((info.filename, routes[0]))
+                        continue
+                    payload = result
+                    destination = str(PurePosixPath(info.filename).with_name(parts[-1] + "_AT"))
+                    converted.append((destination, routes))
+                elif payload.startswith(ASSET_PREFIX):
+                    # Native exports may include a serialized bank image such as
+                    # Factory.png. It is an asset archive, not a preset.
+                    validate_assets(b"\n" + payload, 0)
+                elif payload.startswith(b"22 serialization::archive"):
+                    # Don't silently pass through a preset in an unknown layout.
+                    raise PresetError(f"Unsupported serialized member location: {info.filename}")
+                if destination.casefold() in target_names:
+                    raise PresetError(f"Output package member collision: {destination}")
+                target_names.add(destination.casefold())
+                output_info = copy.copy(info)
+                output_info.filename = destination
+                output_info.orig_filename = destination
+                target.writestr(output_info, payload)
+            if not found_presets:
+                raise PresetError("No Pigments presets found in this package")
+        result_data = buffer.getvalue() if converted else None
+        if result_data is not None:
+            with zipfile.ZipFile(io.BytesIO(result_data)) as check:
+                if check.testzip() is not None:
+                    raise PresetError("Output ZIP integrity check failed")
+        return PackageResult(result_data, converted, skipped)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError) as exc:
+        raise PresetError(f"Invalid or unsupported PGTX package: {exc}") from exc
+
+
+def output_name(path: Path) -> str:
+    return path.stem + "_AT" + path.suffix if path.suffix else path.name + "_AT"
+
+
+def write_new(target: Path, data: bytes) -> None:
+    if target.exists():
+        raise PresetError(f"Output already exists: {target}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    created = False
+    try:
+        with target.open("xb") as stream:
+            created = True
+            stream.write(data)
+    except FileExistsError:
+        raise PresetError(f"Output already exists: {target}") from None
+    except BaseException:
+        if created:
+            target.unlink(missing_ok=True)
+        raise
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path, help="PGTX preset/bank, raw preset, or folder (non-recursive)")
+    parser.add_argument("--output", type=Path, help="output folder; defaults to the input folder")
+    parser.add_argument("--dry-run", action="store_true", help="report conversions without writing")
+    parser.add_argument("--skip-conflicts", action="store_true", help="omit conflicting presets from PGTX banks instead of rejecting the whole bank")
+    args = parser.parse_args(argv)
+    if not args.input.exists():
+        parser.error("input does not exist")
+    paths = sorted(p for p in args.input.iterdir() if p.is_file()) if args.input.is_dir() else [args.input]
+    failures = 0
+    converted = 0
+    for path in paths:
+        try:
+            if path.stem.endswith("_AT"):
+                print(f"SKIP {path.name}: already suffixed _AT")
+                continue
+            data = path.read_bytes()
+            is_package = path.suffix.lower() == ".pgtx" or data.startswith(b"PK\x03\x04")
+            if args.input.is_dir() and not is_package and not data.startswith(b"22 serialization::archive"):
+                print(f"SKIP {path.name}: not a preset/package")
+                continue
+            if is_package:
+                package = convert_package(data, skip_conflicts=args.skip_conflicts)
+                for member, reason in package.skipped:
+                    print(f"SKIP {path.name} / {member}: {reason}")
+                result = package.data
+                if result is None:
+                    print(f"SKIP {path.name}: no presets to convert")
+                    continue
+                for member, member_routes in package.converted:
+                    print(f"CONVERT {member}: {len(member_routes)} route(s): {', '.join(member_routes)}")
+                summary = f"{len(package.converted)} preset(s) in PGTX package"
+            else:
+                preset = Preset.parse(data)
+                result, routes = preset.convert()
+                if result is None:
+                    print(f"SKIP {path.name}: {routes[0]}")
+                    continue
+                summary = f"{len(routes)} route(s): {', '.join(routes)} (raw output; not an importable PGTX)"
+            target = (args.output or path.parent) / output_name(path)
+            if target.exists():
+                raise PresetError(f"Output already exists: {target}")
+            if not args.dry_run:
+                write_new(target, result)
+            converted += 1
+            action = "WOULD WRITE" if args.dry_run else "WROTE"
+            print(f"{action} {target}: {summary}")
+        except (OSError, PresetError) as exc:
+            failures += 1
+            print(f"ERROR {path.name}: {exc}", file=sys.stderr)
+    print(f"{converted} conversion(s); {failures} error(s).")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

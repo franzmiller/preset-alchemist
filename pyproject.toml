@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "preset-alchemist"
+version = "0.1.0.dev0"
+description = "An unofficial preset toolkit for Arturia synths (not affiliated with Arturia)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "AGPL-3.0-or-later" }
+keywords = ["arturia", "pigments", "synthesizer", "preset", "aftertouch", "mpe"]
+dependencies = []
+
+[project.scripts]
+pigments-at = "pigments_at:main"
+pigments-factory-bank = "factory_bank:main"
+
+[tool.setuptools]
+py-modules = ["pigments_at", "factory_bank"]

@@ -1,0 +1,7 @@
+converted/
+__pycache__/
+*.pyc
+*.pgtx
+*.pgtx.*
+# local fixtures / private Arturia content
+local_fixtures/

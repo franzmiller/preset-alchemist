@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+import contextlib
+import io
+from pathlib import Path
+import tempfile
+import unittest
+
+from pigments_at import PREFIX, Preset, PresetError, main, sized
+
+
+def fixture(extra=(), name=b"Example"):
+    fields = [(b"AfterTouchCurve_LastActivePointIndex", b"0.33333334"), *extra]
+    # Synthetic metadata; the converter intentionally leaves this opaque.
+    header = PREFIX + sized(name) + b" 4 User 0 0 0 0 7 0 0 0 0 0 0 "
+    table = str(len(fields)).encode() + b" 0 0 0 "
+    table += b" ".join(sized(key) + b" " + value for key, value in fields)
+    payload = b"\x00\xff\x01 123 Macro 1\n"
+    return header + table + b" 1 0 4 Blob " + sized(payload) + b"\n"
+
+
+class ConversionTests(unittest.TestCase):
+    def test_routes_sidechains_and_binary_preserved(self):
+        original = fixture([
+            (b"Modulations_Cutoff_Macro 1_Amount", b"-0.75"),
+            (b"Modulations_Cutoff_Macro 1_Activated", b"0"),
+            (b"Modulations_Cutoff_Macro 1_SideChain", b"0.2"),
+            (b"Modulations_Cutoff_Macro 1_SideChainAmount", b"0.8"),
+            (b"Modulations_Pan_Macro 2_Amount", b"0.25"),
+        ], name="Clarté".encode())
+        source = Preset.parse(original)
+        result, routes = source.convert()
+        converted = Preset.parse(result)
+        self.assertEqual(converted.name, "Clarté_AT".encode())
+        self.assertEqual(routes, ["Cutoff"])
+        values = {f.key: f.value for f in converted.fields}
+        self.assertEqual(values[b"Modulations_Cutoff_AT_Amount"], b"-0.75")
+        self.assertEqual(values[b"Modulations_Cutoff_AT_Activated"], b"0")
+        self.assertEqual(values[b"Modulations_Cutoff_AT_SideChain"], b"0.2")
+        self.assertEqual(values[b"Modulations_Cutoff_AT_SideChainAmount"], b"0.8")
+        self.assertEqual(values[b"Modulations_Pan_Macro 2_Amount"], b"0.25")
+        self.assertEqual(original[source.binary_start:], result[converted.binary_start:])
+        self.assertIsNone(converted.convert()[0])
+
+    def test_collision_rejects_whole_preset(self):
+        preset = Preset.parse(fixture([
+            (b"Modulations_Cutoff_Macro 1_Amount", b"1"),
+            (b"Modulations_Cutoff_AT_Amount", b"0.5"),
+        ]))
+        with self.assertRaisesRegex(PresetError, "conflicts"):
+            preset.convert()
+
+    def test_existing_at_metadata_also_conflicts(self):
+        preset = Preset.parse(fixture([
+            (b"Modulations_Cutoff_Macro 1_Amount", b"0.7"),
+            (b"Modulations_Cutoff_AT_Activated", b"0"),
+        ]))
+        with self.assertRaisesRegex(PresetError, "conflicts"):
+            preset.convert()
+
+    def test_unknown_property_and_orphan_sidechain_rejected(self):
+        for suffix in (b"NewProperty", b"SideChain"):
+            with self.subTest(suffix=suffix), self.assertRaises(PresetError):
+                Preset.parse(fixture([(b"Modulations_Cutoff_Macro 1_" + suffix, b"1")])).convert()
+
+    def test_corrupt_or_unsupported_data_rejected(self):
+        for data in (b"not a preset", fixture()[:-5], fixture().replace(b"4 Blob", b"9000 Blob"), fixture() + b"extra"):
+            with self.subTest(data=data[:30]), self.assertRaises(PresetError):
+                Preset.parse(data)
+
+    def test_no_routes_skipped(self):
+        self.assertIsNone(Preset.parse(fixture()).convert()[0])
+
+    def test_legacy_parameter_start_and_binary_metadata(self):
+        raw = fixture([(b"Modulations_Cutoff_Macro 1_Amount", b"0.7")])
+        raw = raw.replace(
+            b"36 AfterTouchCurve_LastActivePointIndex 0.33333334",
+            b"14 ArpSeq_ArpMode 0.2",
+        ).replace(b" 1 0 4 Blob ", b" 1 0 0 0 4 Blob ")
+        source = Preset.parse(raw)
+        result, routes = source.convert()
+        output = Preset.parse(result)
+        self.assertEqual(routes, ["Cutoff"])
+        self.assertEqual(source.fields[0].key, b"ArpSeq_ArpMode")
+        self.assertEqual(raw[source.binary_start:], result[output.binary_start:])
+        self.assertIn(b"Modulations_Cutoff_AT_Amount", {f.key for f in output.fields})
+
+    def test_cli_dry_run_one_output_and_no_overwrite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "Example"
+            original = fixture([(b"Modulations_Cutoff_Macro 1_Amount", b"1")])
+            source.write_bytes(original)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main([str(source), "--dry-run"]), 0)
+                self.assertEqual(list(root.iterdir()), [source])
+                self.assertEqual(main([str(source)]), 0)
+                output = root / "Example_AT"
+                generated = output.read_bytes()
+                self.assertEqual(main([str(source)]), 1)
+                self.assertEqual(main([str(output)]), 0)
+            self.assertEqual(source.read_bytes(), original)
+            self.assertEqual(output.read_bytes(), generated)
+            self.assertEqual(len(list(root.iterdir())), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
