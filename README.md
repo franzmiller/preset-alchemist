@@ -48,7 +48,22 @@ route from one modulation source to another, for example:
 python pigments_at.py "My Bank.pgtx" --source "LFO 2" --target "Env 3"
 python pigments_at.py "My Bank.pgtx" --source AT --target "Macro 1"   # reverse
 python pigments_at.py "My Bank.pgtx" --source MW --target Velo --suffix _VeloMod
+python pigments_at.py "My Bank.pgtx" --source AT --scale 0.5            # halve AT depth in place
+python pigments_at.py "My Bank.pgtx" --source "LFO 1" --target "Env 3" --scale -1   # move and invert
 ```
+
+**Scaling depth (`--scale`).** Multiplies each route's depth, the -1.0 to +1.0 value
+shown in Pigments, by a factor and clamps the result to that range. A negative factor
+flips polarity. Only the route's `Amount` is scaled (not the sidechain amount), and a
+route at depth 0.0 stays at 0.0. With `--source` but no `--target`, routes stay where
+they are and only the scale is applied. The stored encoding was measured from
+controlled saves in Pigments (`stored = (depth + 1) / 2`, see
+`ARTURIA_FORMAT_NOTES.md`). **Scaling is experimental**: the arithmetic matches
+presets saved by hand, but scaled output has not yet been import-tested in Pigments.
+
+**Output names.** Plain Macro 1 -> AT keeps the `_AT` suffix. Every other rule uses
+the neutral tag `_PA`. Override with `--suffix`. If a name already ends with the tag,
+a number is added (`Pad_PA` becomes `Pad_PA2`) so outputs never collide with their inputs.
 
 Known sources: `AT`, `MW`, `Velo`, `KBD`, `EXP`, `S&H`, `Turing`, `Binary`,
 `Macro N`, `LFO N`, `Env N`, `Env VCA`, `Func N`, `Comb N`, `AudioSrcN`,
@@ -64,10 +79,10 @@ modulation source and the destinations it routes to, and writes nothing.
 
 ### Banks and conflicts
 
-- Bank package filenames gain `_AT`; their internal bank names are retained.
-  Converted presets have `_AT` names, so they remain identifiable in that bank.
-- Presets already named `_AT` or without Macro 1 routes are omitted from the
-  output, rather than reimporting unchanged original presets.
+- Bank package filenames gain the suffix (`_AT` or `_PA`); their internal bank names are retained.
+  Converted presets carry the suffix, so they remain identifiable in that bank.
+- Presets without routes from the chosen source are omitted from the output, rather
+  than reimporting unchanged original presets.
 - By default, a conflicting existing AT assignment rejects the **entire package**,
   and no output is written. For a partial bank, explicitly request:
 
@@ -87,7 +102,7 @@ modulation source and the destinations it routes to, and writes nothing.
 - Associated `SideChain` and `SideChainAmount` keys move with their primary route.
   Their values are preserved, as are modulation amounts.
 - Explicit `Activated` flags also move with the route, preserving disabled routes.
-- The displayed preset name gains `_AT`, using the correct byte-length prefix.
+- The displayed preset name gains the suffix, using the correct byte-length prefix.
 
 All other preset bytes are retained, including embedded binary data, sample references,
 bank/author metadata, save-version metadata, and other macros. Existing AT routes
@@ -98,7 +113,7 @@ PGTX files are ZIP archives. The converter preserves the package hierarchy and
 rebuilds ZIP sizes/checksums, retaining compression methods and member metadata.
 Embedded audio asset archives are length-validated and preserved byte-for-byte,
 including repeated asset references. Auxiliary package resources are copied
-unchanged. Converted preset entry filenames gain `_AT` to match the display names.
+unchanged. Converted preset entry filenames gain the suffix to match the display names.
 
 ## Scope and current limitations
 

@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import re
+import struct
 
 from ...errors import PresetError
 
@@ -17,26 +19,55 @@ KNOWN_SOURCE = re.compile(
 
 @dataclass(frozen=True)
 class Rule:
-    """Move every route from one modulation source to another."""
+    """Move routes from one modulation source to another, optionally scaling depth.
+
+    If source == target the routes stay where they are and only `scale` applies.
+    """
     source: str = "Macro 1"
     target: str = "AT"
-    suffix: str | None = None  # appended to preset/file names; default "_" + target
+    suffix: str | None = None  # appended to preset/file names; see name_suffix
+    scale: float | None = None  # multiplies each route's -1..1 depth (Amount only)
 
     def __post_init__(self):
         for name in (self.source, self.target):
             if not KNOWN_SOURCE.fullmatch(name):
                 raise PresetError(f"Unknown modulation source: {name!r}")
-        if self.source == self.target:
-            raise PresetError("Source and target must differ")
+        if self.scale is not None and not (math.isfinite(self.scale) and abs(self.scale) <= 1000):
+            raise PresetError("Scale must be a finite number between -1000 and 1000")
+        if self.source == self.target and self.scale is None:
+            raise PresetError("Source and target must differ (or give a scale to edit routes in place)")
         if self.suffix is not None and not re.fullmatch(r"[A-Za-z0-9_ -]+", self.suffix):
             raise PresetError("Suffix may only contain letters, digits, space, '_' and '-'")
 
     @property
     def name_suffix(self) -> str:
-        return self.suffix if self.suffix is not None else "_" + self.target.replace(" ", "")
+        """Tag appended to output names. `_AT` is kept only for the classic Macro 1 -> AT move."""
+        if self.suffix is not None:
+            return self.suffix
+        return "_AT" if (self.source, self.target, self.scale) == ("Macro 1", "AT", None) else "_PA"
 
     def route(self, source: str) -> re.Pattern:
         return re.compile(rb"^(Modulations_.+)_" + re.escape(source.encode()) + b"_" + ROUTE_FIELDS + b"$")
 
 DEFAULT_RULE = Rule()
+
+
+def tagged_name(name: bytes, suffix: bytes) -> bytes:
+    """Append `suffix`; if the name already ends with it (and an optional number), bump the number."""
+    match = re.fullmatch(rb"(.*?)" + re.escape(suffix) + rb"(\d*)", name, re.DOTALL)
+    if match:
+        return match[1] + suffix + str(int(match[2] or 1) + 1).encode()
+    return name + suffix
+
+
+def scale_amount(stored: float, factor: float) -> float:
+    """Scale a stored depth. Stored = (knob + 1) / 2 with knob in -1..1, so scale the knob."""
+    knob = max(-1.0, min(1.0, (2 * stored - 1) * factor))
+    return (knob + 1) / 2
+
+
+def format_value(value: float) -> bytes:
+    """Format like Pigments: a float32 printed with 8 significant digits."""
+    rounded = struct.unpack("<f", struct.pack("<f", value))[0]
+    return format(rounded, ".8g").encode("ascii")
 ANY_ROUTE = re.compile(rb"^Modulations_(.+)_([^_]+)_" + ROUTE_FIELDS + b"$")

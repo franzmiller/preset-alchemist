@@ -70,11 +70,12 @@ class PackageTests(unittest.TestCase):
             ("My Bank.png", assets([(b"My Bank.png", b"\x89PNG\r\nimage")])[1:]),
         ]
         result = convert_package(package(members))
-        self.assertEqual(len(result.converted), 2)
-        self.assertEqual(len(result.skipped), 2)
+        self.assertEqual(len(result.converted), 3)  # a name already ending in _AT is not skipped
+        self.assertEqual(len(result.skipped), 1)    # only NoRoutes
         with zipfile.ZipFile(io.BytesIO(result.data)) as output:
             self.assertEqual(output.namelist(), [
-                "Pigments/User/My Bank/One_AT", "Pigments/User/My Bank/Two_AT", "Samples/example.wav", "My Bank.png"
+                "Pigments/User/My Bank/One_AT", "Pigments/User/My Bank/Two_AT",
+                "Pigments/User/My Bank/Done_AT2", "Samples/example.wav", "My Bank.png"
             ])
             self.assertEqual(output.read("Samples/example.wav"), b"RIFF resource")
             self.assertEqual(output.read("My Bank.png"), members[-1][1])

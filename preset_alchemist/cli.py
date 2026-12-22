@@ -15,13 +15,14 @@ from .core.package import write_new
 from .errors import PresetError
 from .products.pigments.package import convert_package, inspect_routes
 from .products.pigments.preset import Preset
-from .products.pigments.rules import Rule
+from .products.pigments.rules import Rule, tagged_name
 
 MAX_INPUT_BYTES = 2 << 30        # whole input file
 
 
 def output_name(path: Path, suffix: str = "_AT") -> str:
-    return path.stem + suffix + path.suffix if path.suffix else path.name + suffix
+    stem = path.stem if path.suffix else path.name
+    return tagged_name(stem.encode(), suffix.encode()).decode() + path.suffix
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -30,14 +31,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("input", type=Path, help="PGTX preset/bank, raw preset, or folder (non-recursive)")
     parser.add_argument("--output", type=Path, help="output folder; defaults to the input folder")
     parser.add_argument("--dry-run", action="store_true", help="report conversions without writing")
-    parser.add_argument("--source", default="Macro 1", help='modulation source to move routes away from (default: "Macro 1")')
-    parser.add_argument("--target", default="AT", help='modulation source to move them to (default: "AT")')
-    parser.add_argument("--suffix", help="name suffix for outputs (default: _<target>, e.g. _AT)")
+    parser.add_argument("--source", help='modulation source whose routes to edit (default: "Macro 1")')
+    parser.add_argument("--target", help='modulation source to move them to (default: "AT"; if --source is given without --target, routes stay and only --scale applies)')
+    parser.add_argument("--scale", type=float, help="multiply each route's depth (the -1..1 value shown in Pigments) by this factor; clamped to -1..1. Experimental: not yet import-tested in Pigments")
+    parser.add_argument("--suffix", help="name suffix for outputs (default: _AT for plain Macro 1 -> AT, otherwise _PA)")
     parser.add_argument("--inspect", action="store_true", help="read-only: list modulation sources and their destinations, then exit")
     parser.add_argument("--skip-conflicts", action="store_true", help="omit conflicting presets from PGTX banks instead of rejecting the whole bank")
     args = parser.parse_args(argv)
     try:
-        rule = Rule(args.source, args.target, args.suffix)
+        source, target = args.source, args.target
+        if source is None and target is None:
+            source, target = "Macro 1", "AT"
+        elif target is None:
+            target = source  # in place; Rule requires --scale
+        elif source is None:
+            source = "Macro 1"
+        rule = Rule(source, target, args.suffix, args.scale)
     except PresetError as exc:
         parser.error(str(exc))
     if not args.input.exists():
@@ -65,9 +74,6 @@ def main(argv: list[str] | None = None) -> int:
     converted = 0
     for path in paths:
         try:
-            if path.stem.endswith(rule.name_suffix):
-                print(f"SKIP {path.name}: already suffixed {rule.name_suffix}")
-                continue
             with path.open("rb") as stream:
                 head = stream.read(32)  # sniff before reading large unrelated files
             is_package = path.suffix.lower() == ".pgtx" or head.startswith(b"PK\x03\x04")

@@ -8,7 +8,7 @@ import unittest
 from preset_alchemist.cli import main
 from preset_alchemist.errors import PresetError, RouteConflict
 from preset_alchemist.products.pigments.preset import Preset
-from preset_alchemist.products.pigments.rules import DEFAULT_RULE, Rule
+from preset_alchemist.products.pigments.rules import DEFAULT_RULE, Rule, scale_amount, tagged_name
 from test_converter import fixture
 
 
@@ -26,7 +26,7 @@ class RuleTests(unittest.TestCase):
         result, routes = Preset.parse(data).convert(Rule("LFO 2", "Env 3"))
         out = Preset.parse(result)
         self.assertEqual(routes, ["Cutoff"])
-        self.assertEqual(out.name, b"Example_Env3")
+        self.assertEqual(out.name, b"Example_PA")
         values = keys(result)
         self.assertEqual(values[b"Modulations_Cutoff_Env 3_Amount"], b"0.4")
         self.assertEqual(values[b"Modulations_Cutoff_Env 3_SideChain"], b"0.1")
@@ -71,7 +71,7 @@ class RuleTests(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 code = main([str(src), "--source", "Macro 3", "--target", "MW", "--output", tmp + "/o"])
             self.assertEqual(code, 0)
-            self.assertIn(b"Modulations_Cutoff_MW_Amount", keys((Path(tmp) / "o" / "Example_MW").read_bytes()))
+            self.assertIn(b"Modulations_Cutoff_MW_Amount", keys((Path(tmp) / "o" / "Example_PA").read_bytes()))
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 main([str(src), "--source", "Nope"])
 
@@ -100,6 +100,69 @@ class RuleTests(unittest.TestCase):
                 main([flag])
             self.assertEqual(ctx.exception.code, 0)
             self.assertIn("not affiliated with, endorsed by", out.getvalue().replace("\n", " "))
+
+
+# Real encoding, measured from controlled saves in Pigments: stored = (knob + 1) / 2.
+MEASURED = {-1.0: b"0", -0.5: b"0.25", -0.25: b"0.375", -0.1: b"0.44999999",
+            0.1: b"0.55000001", 0.25: b"0.625", 0.5: b"0.75", 1.0: b"1"}
+
+
+class NamingAndScaleTests(unittest.TestCase):
+    def test_tagged_name_appends_then_bumps(self):
+        self.assertEqual(tagged_name(b"Pad", b"_PA"), b"Pad_PA")
+        self.assertEqual(tagged_name(b"Pad_PA", b"_PA"), b"Pad_PA2")
+        self.assertEqual(tagged_name(b"Pad_PA9", b"_PA"), b"Pad_PA10")
+        self.assertEqual(tagged_name(b"Pad_PAD", b"_PA"), b"Pad_PAD_PA")  # only a trailing tag counts
+
+    def test_default_suffixes(self):
+        self.assertEqual(DEFAULT_RULE.name_suffix, "_AT")
+        self.assertEqual(Rule("Macro 1", "AT", scale=0.5).name_suffix, "_PA")
+        self.assertEqual(Rule("LFO 1", "Env 3").name_suffix, "_PA")
+        self.assertEqual(Rule("LFO 1", "Env 3", "_x").name_suffix, "_x")
+
+    def test_scale_matches_measured_pigments_encoding(self):
+        for knob, stored in MEASURED.items():
+            half = scale_amount(float(stored), 0.5)
+            self.assertAlmostEqual(half, (knob * 0.5 + 1) / 2, places=6, msg=f"knob {knob}")
+        self.assertEqual(scale_amount(0.75, 2), 1.0)      # +0.5 doubled -> +1.0
+        self.assertEqual(scale_amount(0.75, 4), 1.0)      # clamped
+        self.assertEqual(scale_amount(0.75, -1), 0.25)    # polarity flip
+        self.assertEqual(scale_amount(0.5, 7), 0.5)       # zero depth stays zero
+
+    def test_scale_in_place_and_with_move(self):
+        data = fixture([
+            (b"Modulations_Cutoff_AT_Amount", b"0.75"),
+            (b"Modulations_Cutoff_AT_SideChainAmount", b"0.75"),
+            (b"Modulations_Pan_AT_SideChain", b"0.56666666"),   # no Amount key: zero depth
+            (b"Modulations_Pitch_MW_Amount", b"0.75"),
+        ])
+        result, routes = Preset.parse(data).convert(Rule("AT", "AT", scale=0.5))
+        values = keys(result)
+        self.assertEqual(routes, ["Cutoff", "Pan"])
+        self.assertEqual(values[b"Modulations_Cutoff_AT_Amount"], b"0.625")       # +0.5 -> +0.25
+        self.assertEqual(values[b"Modulations_Cutoff_AT_SideChainAmount"], b"0.75")  # sidechain untouched
+        self.assertEqual(values[b"Modulations_Pan_AT_SideChain"], b"0.56666666")
+        self.assertEqual(values[b"Modulations_Pitch_MW_Amount"], b"0.75")          # other sources untouched
+        self.assertEqual(Preset.parse(result).name, b"Example_PA")
+        moved, _ = Preset.parse(data).convert(Rule("MW", "Velo", scale=-1))
+        self.assertEqual(keys(moved)[b"Modulations_Pitch_Velo_Amount"], b"0.25")
+
+    def test_rule_validation_for_scale(self):
+        with self.assertRaises(PresetError):
+            Rule("AT", "AT")                       # nothing to do
+        for bad in (float("nan"), float("inf"), 5000):
+            with self.subTest(bad=bad), self.assertRaises(PresetError):
+                Rule("AT", "AT", scale=bad)
+
+    def test_cli_scale_in_place_and_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "Example"
+            src.write_bytes(fixture([(b"Modulations_Cutoff_AT_Amount", b"0.75")]))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main([str(src), "--source", "AT", "--scale", "0.5", "--output", tmp + "/o"]), 0)
+            self.assertEqual(keys((Path(tmp) / "o" / "Example_PA").read_bytes())[b"Modulations_Cutoff_AT_Amount"], b"0.625")
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                main([str(src), "--source", "AT"])  # in place without --scale
 
 
 if __name__ == "__main__":

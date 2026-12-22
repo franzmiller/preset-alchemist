@@ -12,7 +12,7 @@ import zlib
 from ...core.package import check_limits, safe_member_name
 from ...errors import PresetError, RouteConflict
 from .preset import ASSET_PREFIX, Preset, validate_assets
-from .rules import ANY_ROUTE, DEFAULT_RULE, Rule
+from .rules import ANY_ROUTE, DEFAULT_RULE, Rule, tagged_name
 
 
 @dataclass
@@ -68,7 +68,8 @@ def convert_package(data: bytes, *, skip_conflicts: bool = False, rule: Rule = D
                         skipped.append((info.filename, routes[0]))
                         continue
                     payload = result
-                    destination = str(PurePosixPath(info.filename).with_name(parts[-1] + rule.name_suffix))
+                    destination = str(PurePosixPath(info.filename).with_name(
+                        tagged_name(parts[-1].encode(), rule.name_suffix.encode()).decode()))
                     converted.append((destination, routes))
                 elif payload.startswith(ASSET_PREFIX):
                     # Native exports may include a serialized bank image such as

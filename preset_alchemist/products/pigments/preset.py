@@ -9,7 +9,7 @@ import re
 
 from ...core.boost import Reader, sized
 from ...errors import PresetError, RouteConflict
-from .rules import DEFAULT_RULE, Rule, ROUTE_FIELDS
+from .rules import DEFAULT_RULE, Rule, ROUTE_FIELDS, format_value, scale_amount, tagged_name
 
 PREFIX = b"22 serialization::archive 10 0 7 0 7 "
 PARAMETERS = re.compile(
@@ -127,12 +127,11 @@ class Preset:
 
     def convert(self, rule: Rule = DEFAULT_RULE) -> tuple[bytes | None, list[str]]:
         suffix = rule.name_suffix.encode()
-        if self.name.endswith(suffix):
-            return None, [f"preset name already ends in {rule.name_suffix}"]
+        in_place = rule.source == rule.target
         route, existing = rule.route(rule.source), rule.route(rule.target)
         src_tag = b"_" + rule.source.encode() + b"_"
         keys = {field.key for field in self.fields}
-        at_destinations = {
+        at_destinations = set() if in_place else {
             m[1] for key in keys if (m := existing.fullmatch(key))
         }
         edits = []
@@ -155,10 +154,17 @@ class Preset:
             destination_name = match[1][len(b"Modulations_"):].decode("utf-8", errors="replace")
             if destination_name not in destinations:
                 destinations.append(destination_name)
-            edits.append((field.start, field.key_end, sized(target)))
-        if not edits:
+            if not in_place:
+                edits.append((field.start, field.key_end, sized(target)))
+            if rule.scale is not None and match[2] == b"Amount":
+                scaled = format_value(scale_amount(float(field.value), rule.scale))
+                if scaled != field.value:
+                    edits.append((field.key_end + 1, field.end, scaled))
+        if not destinations:
             return None, [f"no {rule.source} routes"]
-        edits.append((len(PREFIX), self.name_end, sized(self.name + suffix)))
+        if not edits:
+            return None, [f"{rule.source} routes unchanged by this rule"]
+        edits.append((len(PREFIX), self.name_end, sized(tagged_name(self.name, suffix))))
         result = self.data
         for start, end, replacement in sorted(edits, reverse=True):
             result = result[:start] + replacement + result[end:]
