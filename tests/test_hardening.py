@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Franz Miller
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Hostile-input behavior: every failure must be a PresetError, never a crash."""
 import bz2

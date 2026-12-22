@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Franz Miller
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Safe handling of preset package archives (ZIP): resource limits, member names, atomic writes."""
 

@@ -271,7 +271,7 @@ before use, particularly presets saved by older Pigments versions.
 
 ## License
 
-Code is licensed under **AGPL-3.0-or-later** (see `LICENSE`). Why AGPL: anyone who
+Copyright (C) 2026 Franz Miller. Code is licensed under **AGPL-3.0-or-later** (see `LICENSE`). Why AGPL: anyone who
 runs a modified version as a network service must offer its users the source.
 The license covers only this code. You remain bound by your own Arturia licenses,
 and factory content is never shipped here. Please never submit Arturia content

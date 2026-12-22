@@ -7,6 +7,7 @@ name = "preset-alchemist"
 version = "0.1.0.dev0"
 description = "An unofficial preset toolkit for Arturia synths (not affiliated with Arturia)."
 readme = "README.md"
+authors = [{ name = "Franz Miller" }]
 requires-python = ">=3.11"
 license = { text = "AGPL-3.0-or-later" }
 keywords = ["arturia", "pigments", "synthesizer", "preset", "aftertouch", "mpe"]

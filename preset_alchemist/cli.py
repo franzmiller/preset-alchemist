@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Franz Miller
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Move modulation routes from one source to another in Pigments 7 PGTX presets and banks.
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Franz Miller
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Compatibility entry point: `python factory_bank.py ...` builds a user-copy bank."""
 

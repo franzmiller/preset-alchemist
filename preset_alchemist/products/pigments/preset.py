@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Franz Miller
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Parsing and conversion of a single raw Pigments 7 preset."""
 
