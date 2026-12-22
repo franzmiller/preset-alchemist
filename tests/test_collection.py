@@ -36,7 +36,7 @@ class CollectionTests(unittest.TestCase):
                     output.data[output.binary_start:output.archive_end],
                     original.data[original.binary_start:original.archive_end],
                 )
-        result = convert_package(data, skip_conflicts=True, rule=AT_RULE)
+        result = convert_package(data, skip_conflicts=True, operation=AT_RULE)
         self.assertEqual(len(result.converted) + len(result.skipped), len(paths))
         print(f"\nFactory automation: {len(members)} user copies; {len(result.converted)} AT conversions; {len(result.skipped)} omitted.")
 

@@ -26,19 +26,19 @@ class LimitTests(unittest.TestCase):
     def test_too_many_entries(self):
         data = package([(f"Pigments/User/B/P{i}", modded(f"P{i}".encode())) for i in range(3)])
         with mock.patch.object(core_package, "MAX_MEMBERS", 2), self.assertRaisesRegex(PresetError, "too many"):
-            convert_package(data, rule=AT_RULE)
+            convert_package(data, operation=AT_RULE)
 
     def test_entry_too_large_checked_before_reading(self):
         data = package([("Pigments/User/B/P", modded())])
         with mock.patch.object(core_package, "MAX_MEMBER_BYTES", 10), \
                 mock.patch.object(zipfile.ZipFile, "read", side_effect=AssertionError("read before limit check")):
             with self.assertRaisesRegex(PresetError, "too large"):
-                convert_package(data, rule=AT_RULE)
+                convert_package(data, operation=AT_RULE)
 
     def test_total_size_limit(self):
         data = package([("Pigments/User/B/P", modded())])
         with mock.patch.object(core_package, "MAX_TOTAL_BYTES", 10), self.assertRaisesRegex(PresetError, "exceeds"):
-            convert_package(data, rule=AT_RULE)
+            convert_package(data, operation=AT_RULE)
 
     def test_compression_bomb_rejected_without_decompressing(self):
         buffer = io.BytesIO()
@@ -46,7 +46,7 @@ class LimitTests(unittest.TestCase):
             archive.writestr("Pigments/User/B/Bomb", b"\0" * (30 << 20))
         with mock.patch.object(zipfile.ZipFile, "read", side_effect=AssertionError("decompressed")):
             with self.assertRaisesRegex(PresetError, "compression ratio"):
-                convert_package(buffer.getvalue(), rule=AT_RULE)
+                convert_package(buffer.getvalue(), operation=AT_RULE)
 
     def test_oversized_input_file_rejected_by_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -72,7 +72,7 @@ class MalformedInputTests(unittest.TestCase):
         data = package([("Pigments/User/B/P", modded())])
         with mock.patch.object(zipfile.ZipFile, "read", side_effect=zlib.error("bad stream")):
             with self.assertRaises(PresetError):
-                convert_package(data, rule=AT_RULE)
+                convert_package(data, operation=AT_RULE)
 
     def test_one_bad_file_does_not_abort_a_folder_batch(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -82,7 +82,7 @@ class MalformedInputTests(unittest.TestCase):
             (root / "c_unrelated.txt").write_bytes(b"hello")
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                code = main([str(root), "--recipe", "mpe-to-at", "--output-folder", str(root / "o")])
+                code = main([str(root), "--recipe", "mpe-to-at", "--path", str(root / "o")])
             self.assertEqual(code, 1)
             self.assertTrue((root / "o" / "b_good_AT").exists())
             self.assertIn("a_bad", err.getvalue())
@@ -95,7 +95,7 @@ class MalformedInputTests(unittest.TestCase):
             info.extra = b"\x99\x99\x04\x00abcd"
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, modded())
-        result = convert_package(buffer.getvalue(), rule=AT_RULE)
+        result = convert_package(buffer.getvalue(), operation=AT_RULE)
         with zipfile.ZipFile(io.BytesIO(result.data)) as output:
             member = output.infolist()[0]
             self.assertEqual(member.external_attr, 0o600 << 16)

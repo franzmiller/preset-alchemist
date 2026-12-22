@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Edit modulation routes in Pigments 7 PGTX presets and banks.
 
-There is no default operation: choose one (see --help), run a recipe, or use a
-read-only --list-* option to look first.
+A route is one modulator driving one knob (parameter). There is no default
+operation: choose one (see --help), run a recipe, or use a read-only --list-*
+option to look first.
 """
 
 from __future__ import annotations
@@ -12,36 +13,44 @@ import argparse
 import dataclasses
 from pathlib import Path
 import sys
+import textwrap
 import zlib
 
 from . import DISCLAIMER, __version__
 from .core.package import write_new
 from .errors import PresetError
-from .products.pigments.destinations import list_destinations, load_destinations
 from .products.pigments.package import convert_package, inspect_routes
 from .products.pigments.preset import Preset
 from .products.pigments.recipe import builtin_recipes, resolve_recipe
-from .products.pigments.rules import Retarget, Rule, tagged_name
+from .products.pigments.rules import Depth, Step, tagged_name
+from .products.pigments.targets import list_targets, load_targets
 
 MAX_INPUT_BYTES = 2 << 30        # whole input file
 
 EXAMPLES = """\
-examples (always start from a .pgtx exported by Pigments; add --dry-run to preview):
+examples (start from a .pgtx exported by Pigments; add --dry-run to preview):
   %(prog)s MyBank.pgtx --list-routes
-  %(prog)s MyBank.pgtx --recipe mpe-to-at --output-folder out
-  %(prog)s MyBank.pgtx --from-modulator "LFO 2" --to-modulator "Env 3"
-  %(prog)s MyBank.pgtx --from-modulator AT --scale-depth 0.5
-  %(prog)s MyBank.pgtx --list-destinations > destinations.txt
-  %(prog)s MyBank.pgtx --retarget-destination "F2 Cutoff" "F1 Cutoff" --destinations-file destinations.txt
+  %(prog)s MyBank.pgtx --recipe mpe-to-at --path out
+  %(prog)s MyBank.pgtx --re-route --modulator "LFO 2" --to-modulator "Env 3"
+  %(prog)s MyBank.pgtx --re-route --target "F2 Cutoff" --to-target "F1 Cutoff" --targets-file targets.txt
+  %(prog)s MyBank.pgtx --copy-route --modulator AT --target "F1 Cutoff" --to-target "F2 Cutoff" --targets-file targets.txt
+  %(prog)s MyBank.pgtx --add-route --modulator "LFO 1" --target "F1 Cutoff" --set-depth 0.5 --targets-file targets.txt
+  %(prog)s MyBank.pgtx --remove-route --modulator Velo --target "Amp Mod Amount"
+  %(prog)s MyBank.pgtx --scale-depth 0.5 --modulator AT        # halve the depth of every AT route
+  %(prog)s MyBank.pgtx --min-depth -0.6 --max-depth 0.6        # no route stronger than 0.6 either way
+  %(prog)s MyBank.pgtx --list-targets > targets.txt
   %(prog)s --list-recipes
 """
 
 NO_OPERATION = """no operation chosen; nothing was changed. Pick one:
-  --recipe NAME_OR_FILE                       run a recipe (for example: --recipe mpe-to-at; see --list-recipes)
-  --from-modulator A --to-modulator B         move routes from modulator A to modulator B
-  --from-modulator A --scale-depth FACTOR     change route depth in place
-  --retarget-destination OLD NEW              point routes at another parameter
-or look first (read-only): --list-routes, --list-destinations, --list-recipes"""
+  --recipe NAME_OR_FILE                  run a recipe (for example: --recipe mpe-to-at; see --list-recipes)
+  --add-route / --remove-route           create or delete a route (--modulator, --target)
+  --copy-route / --re-route              duplicate or move routes (--modulator and/or --target, then --to-modulator and/or --to-target)
+  --set-depth, --scale-depth, --shift-depth, --min-depth, --max-depth, --invert-depth
+                                         change route depth (all routes, or those picked by --modulator/--target)
+or look first (read-only): --list-routes, --list-targets, --list-recipes"""
+
+DEPTH_OPTIONS = ("set_depth", "scale_depth", "shift_depth", "min_depth", "max_depth")
 
 
 def output_name(path: Path, suffix: str) -> str:
@@ -51,80 +60,106 @@ def output_name(path: Path, suffix: str) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description=__doc__.split("\n\n")[0] + "\nChoose one operation, or a read-only list option.",
-        epilog=EXAMPLES + "\n" + DISCLAIMER,
+        description=(
+            "Edit the modulation routes in Arturia Pigments 7 presets and banks.\n"
+            "A route is one modulator (LFO 1, AT, Macro 1, ...) driving one knob (parameter), with a depth\n"
+            "from -1.0 to +1.0. Choose one operation, or a read-only --list option."),
+        epilog=EXAMPLES + "\n" + textwrap.fill(DISCLAIMER, 96),
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        allow_abbrev=False,  # no silent prefix matching: --output must not mean --output-folder
+        allow_abbrev=False,  # no silent prefix matching
     )
     parser.add_argument("--version", action="version", version=f"Preset Alchemist {__version__}\n{DISCLAIMER}")
     parser.add_argument("input_path", nargs="?", type=Path, metavar="INPUT_PATH",
                         help="a PGTX preset or bank, a raw preset file, or a folder of them (not searched recursively)")
 
-    op = parser.add_argument_group("operations (choose one)")
-    op.add_argument("--recipe", metavar="NAME_OR_FILE",
-                    help="a bundled recipe by name (see --list-recipes) or the path of a TOML recipe file ending in .toml")
-    op.add_argument("--from-modulator", metavar="MODULATOR",
-                    help='modulator whose routes to edit, e.g. "LFO 2", AT, MW, "Macro 1". Used with --to-modulator, '
-                         "--scale-depth, or as a filter for --retarget-destination")
-    op.add_argument("--to-modulator", metavar="MODULATOR",
-                    help="move the routes to this modulator, keeping depth, sidechain and on/off state")
-    op.add_argument("--scale-depth", type=float, metavar="FACTOR",
-                    help="multiply each route's depth (the -1..1 value shown in Pigments) by FACTOR, clamped to -1..1; "
-                         "negative flips polarity. With --to-modulator only the moved routes are scaled. Lightly tested")
-    op.add_argument("--retarget-destination", nargs=2, metavar=("OLD", "NEW"),
-                    help='point routes at a different destination parameter, e.g. "F2 Cutoff" "F1 Cutoff". '
-                         "Needs --destinations-file. Add --from-modulator to move only that modulator's routes")
-    op.add_argument("--destinations-file", type=Path, metavar="FILE",
-                    help="allow-list of destination names that retargeting may write (make one with --list-destinations)")
+    route = parser.add_argument_group("route operations (choose one)")
+    route.add_argument("--add-route", action="store_true",
+                       help="create the route --modulator -> --target (depth +0.25 unless --set-depth is given)")
+    route.add_argument("--remove-route", action="store_true",
+                       help="delete the routes picked by --modulator and/or --target")
+    route.add_argument("--copy-route", action="store_true",
+                       help="duplicate the picked routes onto --to-modulator and/or --to-target, keeping the originals")
+    route.add_argument("--re-route", action="store_true",
+                       help="move the picked routes onto --to-modulator and/or --to-target")
+    route.add_argument("--recipe", metavar="NAME_OR_FILE",
+                       help="run a bundled recipe by name (see --list-recipes) or a TOML recipe file (a path ending in .toml)")
 
-    ro = parser.add_argument_group("read-only (nothing is written)")
-    ro.add_argument("--list-routes", action="store_true", help="show each modulator and the destinations it routes to")
-    ro.add_argument("--list-destinations", action="store_true",
-                    help="print every destination that has a route, one per line (save it as an allow-list file)")
-    ro.add_argument("--list-recipes", action="store_true", help="show the bundled recipes (the pinned one first)")
+    pick = parser.add_argument_group("which routes (needed with route operations; optional filters for depth changes)")
+    pick.add_argument("--modulator", metavar="NAME", help='the modulator a route comes from, e.g. "LFO 2", AT, MW, "Macro 1"')
+    pick.add_argument("--target", metavar="KNOB", help='the knob (parameter) a route drives, e.g. "F1 Cutoff"')
+    pick.add_argument("--to-modulator", metavar="NAME", help="the new modulator, for --copy-route and --re-route")
+    pick.add_argument("--to-target", metavar="KNOB", help="the new knob (parameter), for --copy-route and --re-route")
+    pick.add_argument("--targets-file", type=Path, metavar="FILE",
+                      help="allow-list of knob names that may be written by --add-route, --to-target or a recipe "
+                           "(make one with --list-targets)")
+
+    depth = parser.add_argument_group(
+        "depth (-1.0 to +1.0, as shown in Pigments)",
+        "Applied to the routes picked by --modulator/--target (every route if none are given), "
+        "or to the routes that a route operation creates or moves.")
+    depth.add_argument("--set-depth", type=float, metavar="VALUE", help="set the depth to VALUE")
+    depth.add_argument("--scale-depth", type=float, metavar="FACTOR",
+                       help="multiply the depth by FACTOR (0.5 halves it; negative flips its polarity)")
+    depth.add_argument("--shift-depth", type=float, metavar="AMOUNT", help="add AMOUNT to the depth (negative subtracts)")
+    depth.add_argument("--min-depth", type=float, metavar="VALUE", help="raise any depth below VALUE up to VALUE")
+    depth.add_argument("--max-depth", type=float, metavar="VALUE", help="lower any depth above VALUE down to VALUE")
+    depth.add_argument("--invert-depth", action="store_true", help="flip the polarity of the depth")
+
+    reading = parser.add_argument_group("read-only (nothing is written)")
+    reading.add_argument("--list-routes", action="store_true", help="show each modulator and the knobs it drives")
+    reading.add_argument("--list-targets", action="store_true",
+                         help="print every knob (parameter) that has a route, one per line (save it as a targets file)")
+    reading.add_argument("--list-recipes", action="store_true", help="show the bundled recipes (the pinned one first)")
 
     out = parser.add_argument_group("output and safety")
-    out.add_argument("--output-folder", type=Path, metavar="FOLDER",
-                     help="folder for the new files (created if missing); default: the folder of each input")
+    out.add_argument("--path", type=Path, metavar="FOLDER",
+                     help="where to write the new files (a folder, created if missing); default: beside each input")
     out.add_argument("--name-suffix", metavar="TAG",
                      help="tag added to output preset and file names (default: the recipe's own, otherwise _PA)")
     out.add_argument("--dry-run", action="store_true", help="show what would be written, but write nothing")
     out.add_argument("--skip-conflicts", action="store_true",
-                     help="leave out presets that conflict with an existing route instead of rejecting the whole bank")
+                     help="leave out presets whose result would collide with an existing route, instead of rejecting the whole bank")
     return parser
 
 
 def build_operation(parser: argparse.ArgumentParser, args: argparse.Namespace):
     """The single operation requested, or None when only a read-only option was used."""
-    reads = args.list_routes or args.list_destinations or args.list_recipes
-    edits = (args.recipe, args.from_modulator, args.to_modulator, args.scale_depth, args.retarget_destination)
-    chosen = any(v is not None for v in edits)
-    if reads and chosen:
-        parser.error("read-only --list-* options cannot be combined with an operation")
-    if sum([args.list_routes, args.list_destinations, args.list_recipes]) > 1:
-        parser.error("choose only one --list-* option at a time")
-    if reads:
+    kinds = [k for k, flag in (("add", args.add_route), ("remove", args.remove_route),
+                               ("copy", args.copy_route), ("reroute", args.re_route)) if flag]
+    depth_given = args.invert_depth or any(getattr(args, name) is not None for name in DEPTH_OPTIONS)
+    picked = any(v is not None for v in (args.modulator, args.target, args.to_modulator, args.to_target))
+    reads = [args.list_routes, args.list_targets, args.list_recipes]
+    if any(reads):
+        if sum(reads) > 1:
+            parser.error("choose only one --list-* option at a time")
+        if kinds or depth_given or picked or args.recipe is not None:
+            parser.error("read-only --list-* options cannot be combined with an operation or route options")
         return None
-    if not chosen:
-        parser.error(NO_OPERATION)
-    try:
-        if args.retarget_destination is not None:
-            if args.recipe is not None or args.to_modulator is not None or args.scale_depth is not None:
-                parser.error("--retarget-destination cannot be combined with --recipe, --to-modulator or --scale-depth")
-            return Retarget(args.retarget_destination[0], args.retarget_destination[1],
-                            args.from_modulator, args.name_suffix)
-        if args.recipe is not None:
-            if args.from_modulator is not None or args.to_modulator is not None or args.scale_depth is not None:
-                parser.error("--recipe cannot be combined with --from-modulator, --to-modulator or --scale-depth")
+    if args.recipe is not None:
+        if kinds or depth_given or picked:
+            parser.error("--recipe cannot be combined with route operations, depth options, "
+                         "--modulator, --target, --to-modulator or --to-target")
+        try:
             recipe = resolve_recipe(args.recipe)
             return dataclasses.replace(recipe, suffix=args.name_suffix) if args.name_suffix is not None else recipe
-        if args.from_modulator is None:
-            parser.error("--to-modulator and --scale-depth need --from-modulator (which modulator's routes to edit)")
-        if args.to_modulator is None and args.scale_depth is None:
-            parser.error("--from-modulator needs --to-modulator (move) and/or --scale-depth (change depth)")
-        # No --to-modulator: routes stay where they are and only the depth changes.
-        return Rule(args.from_modulator, args.to_modulator or args.from_modulator, args.name_suffix, args.scale_depth)
-    except (ValueError, OSError) as exc:  # PresetError, RecipeError, missing file
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+    if len(kinds) > 1:
+        parser.error("choose only one of --add-route, --remove-route, --copy-route, --re-route")
+    if not kinds and not depth_given:
+        parser.error(NO_OPERATION)
+    try:
+        change = None
+        if depth_given:
+            scale = args.scale_depth
+            if args.invert_depth:
+                scale = -(1.0 if scale is None else scale)
+            change = Depth(args.set_depth, scale, args.shift_depth, args.min_depth, args.max_depth)
+        kind = kinds[0] if kinds else "depth"
+        if kind == "depth" and (args.to_modulator is not None or args.to_target is not None):
+            parser.error("--to-modulator and --to-target need --copy-route or --re-route")
+        return Step(kind, args.modulator, args.target, args.to_modulator, args.to_target, change, args.name_suffix)
+    except (ValueError, OSError) as exc:  # PresetError
         parser.error(str(exc))
 
 
@@ -150,32 +185,32 @@ def print_recipes() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    rule = build_operation(parser, args)
+    operation = build_operation(parser, args)
     if args.list_recipes:
         return print_recipes()
     if args.input_path is None:
         parser.error("INPUT_PATH is required")
     allowed = None
-    if args.destinations_file is not None:
+    if args.targets_file is not None:
         try:
-            allowed = load_destinations(args.destinations_file)
+            allowed = load_targets(args.targets_file)
         except (ValueError, OSError) as exc:
             parser.error(str(exc))
-    if rule is not None and allowed is None and (
-            isinstance(rule, Retarget) or getattr(rule, "needs_destinations", False)):
-        parser.error("retargeting needs --destinations-file FILE (make one with --list-destinations)")
+    if operation is not None and allowed is None and operation.needs_targets:
+        parser.error("this operation writes a knob (parameter) name, so it needs --targets-file FILE "
+                     "(make one with --list-targets)")
     if not args.input_path.exists():
         parser.error("input path does not exist")
     paths = (sorted(p for p in args.input_path.iterdir() if p.is_file())
              if args.input_path.is_dir() else [args.input_path])
 
-    if args.list_destinations:
+    if args.list_targets:
         failures, names = 0, set()
         for path in paths:
             try:
                 data = read_checked(path)
                 if is_preset_data(path, data[:32]):
-                    names |= list_destinations(data)
+                    names |= list_targets(data)
             except (OSError, ValueError, zlib.error) as exc:
                 failures += 1
                 print(f"ERROR {path.name}: {exc}", file=sys.stderr)
@@ -192,8 +227,8 @@ def main(argv: list[str] | None = None) -> int:
                 count, summary = inspect_routes(data)
                 print(f"{path.name}: {count} preset(s)")
                 for modulator in sorted(summary):
-                    dests = sorted(summary[modulator])
-                    print(f"  {modulator}: {len(dests)} destination(s): {', '.join(dests)}")
+                    knobs = sorted(summary[modulator])
+                    print(f"  {modulator}: {len(knobs)} knob(s): {', '.join(knobs)}")
             except (OSError, ValueError, zlib.error) as exc:
                 failures += 1
                 print(f"ERROR {path.name}: {exc}", file=sys.stderr)
@@ -211,7 +246,8 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             data = read_checked(path)
             if is_package:
-                package = convert_package(data, rule=rule, skip_conflicts=args.skip_conflicts, destinations=allowed)
+                package = convert_package(data, operation=operation, skip_conflicts=args.skip_conflicts,
+                                          allowed_targets=allowed)
                 for member, reason in package.skipped:
                     print(f"SKIP {path.name} / {member}: {reason}")
                 result = package.data
@@ -223,12 +259,12 @@ def main(argv: list[str] | None = None) -> int:
                 summary = f"{len(package.converted)} preset(s) in PGTX package"
             else:
                 preset = Preset.parse(data)
-                result, routes = preset.convert(rule, allowed)
+                result, routes = preset.convert(operation, allowed)
                 if result is None:
                     print(f"SKIP {path.name}: {routes[0]}")
                     continue
                 summary = f"{len(routes)} route(s): {', '.join(routes)} (raw output; not an importable PGTX)"
-            target = (args.output_folder or path.parent) / output_name(path, rule.name_suffix)
+            target = (args.path or path.parent) / output_name(path, operation.name_suffix)
             if target.exists():
                 raise PresetError(f"Output already exists: {target}")
             if not args.dry_run:

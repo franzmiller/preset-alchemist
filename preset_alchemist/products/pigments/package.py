@@ -13,7 +13,7 @@ import zlib
 from ...core.package import check_limits, safe_member_name
 from ...errors import PresetError, RouteConflict
 from .preset import ASSET_PREFIX, Preset, validate_assets
-from .rules import ANY_ROUTE, Retarget, Rule, tagged_name
+from .rules import ANY_ROUTE, tagged_name
 
 
 @dataclass
@@ -23,8 +23,8 @@ class PackageResult:
     skipped: list[tuple[str, str]]
 
 
-def convert_package(data: bytes, *, rule: "Rule | Retarget | Recipe", skip_conflicts: bool = False,
-                    destinations: "frozenset[str] | None" = None) -> PackageResult:
+def convert_package(data: bytes, *, operation: "Step | Recipe", skip_conflicts: bool = False,
+                    allowed_targets: "frozenset[str] | None" = None) -> PackageResult:
     """Convert each preset in a PGTX ZIP, retaining its embedded resources.
 
     Output contains converted presets only. Unchanged presets are omitted to avoid
@@ -60,7 +60,7 @@ def convert_package(data: bytes, *, rule: "Rule | Retarget | Recipe", skip_confl
                     found_presets += 1
                     preset = Preset.parse(payload)
                     try:
-                        result, routes = preset.convert(rule, destinations)
+                        result, routes = preset.convert(operation, allowed_targets)
                     except RouteConflict as exc:
                         if not skip_conflicts:
                             raise RouteConflict(f"{info.filename}: {exc}") from exc
@@ -71,7 +71,7 @@ def convert_package(data: bytes, *, rule: "Rule | Retarget | Recipe", skip_confl
                         continue
                     payload = result
                     destination = str(PurePosixPath(info.filename).with_name(
-                        tagged_name(parts[-1].encode(), rule.name_suffix.encode()).decode()))
+                        tagged_name(parts[-1].encode(), operation.name_suffix.encode()).decode()))
                     converted.append((destination, routes))
                 elif payload.startswith(ASSET_PREFIX):
                     # Native exports may include a serialized bank image such as

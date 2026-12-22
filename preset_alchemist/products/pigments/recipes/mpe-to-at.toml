@@ -8,6 +8,6 @@ suffix = "_AT"
 pinned = true
 
 [[step]]
-op = "move"
-source = "Macro 1"
-target = "AT"
+op = "reroute"
+modulator = "Macro 1"
+to_modulator = "AT"

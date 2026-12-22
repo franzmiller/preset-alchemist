@@ -9,126 +9,150 @@ included or distributed.
 
 ## What it does
 
-A dependency-free Python 3.11+ command-line toolkit for editing the **modulation
-routes** in Arturia Pigments 7 **PGTX presets and preset banks**:
+A dependency-free Python 3.11+ command-line toolkit for editing the **modulation routes**
+in Arturia Pigments 7 **PGTX presets and preset banks**. A *route* is one modulator
+(`LFO 1`, `AT`, `Macro 1`, ...) driving one knob (parameter), with a *depth* from -1.0 to
++1.0, the number Pigments shows.
 
-- **Look first (read-only):** list which modulators route to which destinations.
-- **Move routes** from one modulator to another (`LFO 2` to `Env 3`, `AT` to `Macro 1`, ...).
-- **Change depth** of routes, in place or while moving them.
-- **Retarget** routes at a different destination parameter.
-- **Chain steps in recipes.** A bundled, pinned recipe, **`mpe-to-at`**, moves MPE slide
-  routes (Pigments puts MPE slide on Macro 1) to aftertouch, the tool's original job.
+- **Look first (read-only):** list which modulators drive which knobs.
+- **Route operations:** add a route, remove routes, copy routes, or re-route them onto a
+  different modulator and/or knob.
+- **Depth changes:** set, scale, shift, limit or invert route depth.
+- **Recipes:** chain steps and run them in one pass. A bundled, pinned recipe,
+  **`mpe-to-at`**, moves MPE slide routes (Pigments puts MPE slide on Macro 1) to
+  aftertouch, the tool's original job.
 
 There is **no default operation**: you always say what to do, so nothing is changed by
 accident. Run with no operation to see the choices. Originals are never touched, and
 existing output files are never overwritten.
 
-**Use exports from Pigments for importable output.** Raw library files are not
-PGTX packages. Renaming a raw file to `.pgtx` does not make it importable.
+**Use exports from Pigments for importable output.** Raw library files are not PGTX
+packages. Renaming a raw file to `.pgtx` does not make it importable.
 
 ## Quick start
 
 ```sh
-python pigments_at.py "My Bank.pgtx" --list-routes                           # look first
-python pigments_at.py "My Bank.pgtx" --recipe mpe-to-at --dry-run            # preview
-python pigments_at.py "My Bank.pgtx" --recipe mpe-to-at --output-folder out  # do it
-python pigments_at.py --list-recipes                                         # bundled recipes
+python pigments_at.py "My Bank.pgtx" --list-routes                          # look first
+python pigments_at.py "My Bank.pgtx" --recipe mpe-to-at --dry-run           # preview
+python pigments_at.py "My Bank.pgtx" --recipe mpe-to-at --path out          # do it
+python pigments_at.py --list-recipes                                        # bundled recipes
 ```
 
 On Windows, `py` can be used instead of `python`. Quote paths containing spaces. A folder
 as input is processed non-recursively. Import the resulting `.pgtx` through **Pigments'
-Import menu**. Audition converted presets before relying on them.
+Import menu**. Audition edited presets before relying on them.
 
 ## Options
 
 | Option | Meaning |
 | --- | --- |
 | `INPUT_PATH` | a PGTX preset or bank, a raw preset file, or a folder of them |
-| `--output-folder FOLDER` | folder for the new files (created if missing); default: beside each input |
+| `--path FOLDER` | where to write the new files (a folder, created if missing); default: beside each input |
 | `--name-suffix TAG` | tag added to output preset and file names (default: the recipe's own, otherwise `_PA`) |
 | `--dry-run` | show what would be written, write nothing |
-| `--skip-conflicts` | leave out presets that conflict with an existing route, instead of rejecting the whole bank |
+| `--skip-conflicts` | leave out presets whose result would collide with an existing route, instead of rejecting the whole bank |
+| **Route operations** (choose one) | |
+| `--add-route` | create the route `--modulator` to `--target` |
+| `--remove-route` | delete the routes picked by `--modulator` and/or `--target` |
+| `--copy-route` | duplicate the picked routes onto `--to-modulator` and/or `--to-target` |
+| `--re-route` | move the picked routes onto `--to-modulator` and/or `--to-target` |
 | `--recipe NAME_OR_FILE` | run a bundled recipe by name, or a TOML file given as a path ending in `.toml` |
-| `--from-modulator M` | the modulator whose routes to edit |
-| `--to-modulator M` | move the routes to this modulator |
-| `--scale-depth FACTOR` | multiply route depth by FACTOR (negative flips polarity) |
-| `--retarget-destination OLD NEW` | point routes at another destination parameter |
-| `--destinations-file FILE` | allow-list of destinations that retargeting may write |
-| `--list-routes`, `--list-destinations`, `--list-recipes` | read-only listings |
+| **Which routes** (needed with route operations; optional filters for depth changes) | |
+| `--modulator NAME` | the modulator a route comes from |
+| `--target KNOB` | the knob (parameter) a route drives |
+| `--to-modulator NAME`, `--to-target KNOB` | the new modulator / knob, for `--copy-route` and `--re-route` |
+| `--targets-file FILE` | allow-list of knob names that may be written (see below) |
+| **Depth** (-1.0 to +1.0) | |
+| `--set-depth V` | set the depth to V |
+| `--scale-depth F` | multiply by F (0.5 halves it; negative flips polarity) |
+| `--shift-depth A` | add A (negative subtracts) |
+| `--min-depth V`, `--max-depth V` | raise depths below V up to V; lower depths above V down to V |
+| `--invert-depth` | flip polarity |
+| **Read-only** | |
+| `--list-routes`, `--list-targets`, `--list-recipes` | show routes, knob names, or recipes |
 
-Option names are exact: abbreviations like `--output` are rejected, so `--output-folder`
-(a folder) can never be confused with a file path. The bank builder uses
-`--output-file` for the one file it creates.
+Option names are exact: abbreviations are rejected. The bank builder (`factory_bank.py`)
+uses `--bank-name` and `--output-file` (the one `.pgtx` file it creates).
 
-### Move routes to another modulator
-
-```sh
-python pigments_at.py "My Bank.pgtx" --from-modulator "LFO 2" --to-modulator "Env 3"
-python pigments_at.py "My Bank.pgtx" --from-modulator AT --to-modulator "Macro 1"      # reverse of mpe-to-at
-python pigments_at.py "My Bank.pgtx" --from-modulator MW --to-modulator Velo --name-suffix _VeloMod
-```
+`--modulator` and `--target` only matter for route operations and as optional filters:
+a depth option on its own applies to **every** route in each preset, and adding
+`--modulator AT` or `--target "F1 Cutoff"` narrows it.
 
 Known modulators: `AT`, `MW`, `Velo`, `KBD`, `EXP`, `S&H`, `Turing`, `Binary`, `Macro N`,
 `LFO N`, `Env N`, `Env VCA`, `Func N`, `Comb N`, `AudioSrcN`, `ControlSrcN`, `SrcN`.
-Existing routes from the target modulator to the same destination are conflicts, and
-unknown route properties are errors. **Only Macro 1 to AT has been import-tested in
-Pigments.** Other pairs change the same stored keys but are untested, so audition results.
 
-### Change depth
+### Route operations
 
 ```sh
-python pigments_at.py "My Bank.pgtx" --from-modulator AT --scale-depth 0.5     # halve AT depth in place
-python pigments_at.py "My Bank.pgtx" --from-modulator "LFO 1" --to-modulator "Env 3" --scale-depth -1   # move and invert
+# move every LFO 2 route to Env 3
+python pigments_at.py "My Bank.pgtx" --re-route --modulator "LFO 2" --to-modulator "Env 3"
+
+# point F2 Cutoff routes at F1 Cutoff instead (writing a knob name needs a targets file)
+python pigments_at.py "My Bank.pgtx" --list-targets > targets.txt
+python pigments_at.py "My Bank.pgtx" --re-route --target "F2 Cutoff" --to-target "F1 Cutoff" --targets-file targets.txt
+
+# duplicate aftertouch's F1 Cutoff route onto F2 Cutoff, at half depth (the original stays)
+python pigments_at.py "My Bank.pgtx" --copy-route --modulator AT --target "F1 Cutoff" --to-target "F2 Cutoff" --scale-depth 0.5 --targets-file targets.txt
+
+# create a route (depth +0.25 unless --set-depth is given; it never exists beforehand)
+python pigments_at.py "My Bank.pgtx" --add-route --modulator "LFO 1" --target "F1 Cutoff" --set-depth 0.5 --targets-file targets.txt
+
+# delete routes (give a modulator and/or a knob, never neither)
+python pigments_at.py "My Bank.pgtx" --remove-route --modulator Velo --target "Amp Mod Amount"
 ```
 
-`--scale-depth` multiplies each route's depth, the -1.0 to +1.0 value shown in
-Pigments, by a factor and clamps the result to that range. A negative factor flips
-polarity. Only the route's own depth is scaled (not the sidechain amount), and a route at
-depth 0.0 stays at 0.0. With `--from-modulator` but no `--to-modulator`, routes stay
-where they are and only the depth changes. The stored encoding was measured from
-controlled saves in Pigments (`stored = (depth + 1) / 2`, see `ARTURIA_FORMAT_NOTES.md`).
-**Scaling is lightly tested**: the arithmetic matches presets saved by hand, and
-halved, flipped and zeroed presets were import-checked in Pigments 7.
+Selection works the same way everywhere: `--modulator` and `--target` are filters, and
+leaving one out matches any. A route keeps its depth, sidechain and on/off state when it is
+copied or re-routed. Depth options given with `--copy-route`, `--re-route` or
+`--add-route` apply only to the routes that were created or moved.
 
-### Retarget destinations
+- **Conflicts.** If the new route already exists (the same modulator already drives that
+  knob), the preset is rejected, or left out with `--skip-conflicts`. Several routes that
+  would collapse onto one are a conflict too. Nothing is merged or overwritten.
+- **The targets file.** A typo in a knob name would write a route Pigments silently ignores,
+  so a knob name that is *written* (`--add-route`'s target, or `--to-target`) must appear in
+  an allow-list built from your own presets. `--list-targets` (read-only) prints every knob
+  that has a route in the inputs you give it, one per line. Run it over your own banks, save
+  the output, and edit it if you like (blank lines and `#` comments are ignored). The tool
+  never ships such a list, since it would be derived from Arturia's factory content.
+- Knobs differ in range and meaning, so a route that suits one knob may not suit another.
+  Audition results. Only Macro 1 to AT, and a few depth changes, have been import-checked in
+  Pigments; the other operations rewrite the same stored values and are lightly tested.
 
-`--retarget-destination OLD NEW` points routes at a different parameter, keeping each
-route's modulator, depth, sidechain and on/off state:
+### Depth changes
 
 ```sh
-python pigments_at.py "My Bank.pgtx" --list-destinations > destinations.txt
-python pigments_at.py "My Bank.pgtx" --retarget-destination "F2 Cutoff" "F1 Cutoff" --destinations-file destinations.txt
-python pigments_at.py "My Bank.pgtx" --retarget-destination "F2 Cutoff" "F1 Cutoff" --from-modulator "LFO 1" --destinations-file destinations.txt
+python pigments_at.py "My Bank.pgtx" --scale-depth 0.5                       # halve every route
+python pigments_at.py "My Bank.pgtx" --scale-depth 0.5 --modulator AT        # halve only AT routes
+python pigments_at.py "My Bank.pgtx" --min-depth -0.6 --max-depth 0.6        # nothing stronger than 0.6 either way
+python pigments_at.py "My Bank.pgtx" --shift-depth -0.1 --target "F1 Cutoff" # 0.1 less on one knob
+python pigments_at.py "My Bank.pgtx" --set-depth 0.5 --modulator "LFO 1"     # fixed depth
+python pigments_at.py "My Bank.pgtx" --invert-depth --modulator MW           # flip polarity
 ```
 
-A typo in a destination name would write a route Pigments silently ignores, so the new
-destination must appear in an **allow-list** that you build from your own presets.
-`--list-destinations` (read-only) prints every destination that has a route in the
-inputs you give it, one per line. Run it over your own banks, save the output, and edit
-it if you like (blank lines and `#` comments are ignored). The tool never ships such a
-list, since it would be derived from Arturia's factory content.
-
-- With `--from-modulator`, only that modulator's routes move. Without it, every route
-  to the old destination moves.
-- If the same modulator already routes to the new destination, that is a conflict
-  (rejected, or omitted with `--skip-conflicts`). Other modulators are fine.
-- Destinations differ in range and meaning. A depth that sounds right on one parameter
-  may not on another, so audition results. Retargeting is not yet import-tested in Pigments.
+Scale, shift and the limits can be combined; they apply in that order (scale, then shift,
+then min/max), and the result always stays within -1.0 to +1.0. `--set-depth` replaces the
+depth and cannot be combined with scale or shift. `--max-depth` only lowers positive
+depths, and `--min-depth` only raises negative ones, so use both to cap strength both ways.
+Only a route's own depth changes (a sidechain's amount is left alone). A route at depth 0.0
+has no stored value, so scaling leaves it alone, while `--set-depth` or `--shift-depth` gives
+it one. The stored encoding was measured from controlled saves in Pigments
+(`stored = (depth + 1) / 2`, see `ARTURIA_FORMAT_NOTES.md`).
 
 ### Recipes
 
-A recipe is a small TOML file that chains several edits and applies them to every preset
-in one run. Bundled recipes are run by name; your own by path:
+A recipe is a small TOML file that chains steps and applies them to every preset in one
+run. Bundled recipes are run by name; your own by path:
 
 ```sh
 python pigments_at.py --list-recipes
-python pigments_at.py "My Bank.pgtx" --recipe mpe-to-at --output-folder out
+python pigments_at.py "My Bank.pgtx" --recipe mpe-to-at --path out
 python pigments_at.py "My Bank.pgtx" --recipe soft-aftertouch
 python pigments_at.py "My Bank.pgtx" --recipe ./my-recipe.toml
 ```
 
 `mpe-to-at` is the pinned one: with MPE on, Pigments maps MPE slide to Macro 1, and this
-recipe moves those routes to aftertouch (`AT`), outputs tagged `_AT`. Disable MPE in
+recipe moves those routes to aftertouch (`AT`), with outputs tagged `_AT`. Disable MPE in
 Pigments afterwards to free the Macro 1 knob. A recipe file looks like this:
 
 ```toml
@@ -138,59 +162,65 @@ suffix = "_soft"                         # optional; default _PA
 pinned = false                           # optional; pinned recipes are listed first
 
 [[step]]
-op = "move"                  # move routes from one modulator to another
-source = "Macro 1"
-target = "AT"
-factor = 0.6                 # optional: scale only the routes that were moved
+op = "reroute"               # add, remove, copy, reroute or depth
+modulator = "Macro 1"        # which routes: a modulator and/or a target (knob)
+to_modulator = "AT"          # where they go (to_target for a knob)
+scale_depth = 0.6            # optional; applies only to the routes that were moved
 
 [[step]]
-op = "scale"                 # edit every route of a modulator in place
-source = "MW"
-factor = 0.5
+op = "depth"                 # change the depth of existing routes in place
+modulator = "MW"
+scale_depth = 0.5
 
 [[step]]
-op = "retarget"              # point routes at another parameter (needs --destinations-file)
-from = "F1 Cutoff"
-to = "F2 Cutoff"
-source = "LFO 1"             # optional: only this modulator's routes
+op = "add"                   # create a route (needs --targets-file)
+modulator = "LFO 1"
+target = "F1 Cutoff"
+set_depth = 0.5
 ```
+
+Depth keys: `set_depth`, `scale_depth`, `shift_depth`, `min_depth`, `max_depth`,
+`invert_depth`. Each `op` accepts only its own keys: `add` takes `modulator`, `target`,
+`set_depth`; `remove` takes `modulator`, `target`; `copy` and `reroute` take those plus
+`to_modulator`, `to_target` and the depth keys; `depth` takes `modulator`, `target` and the
+depth keys.
 
 - Steps run in order, each on the output of the one before. A step with nothing to do is
   skipped, and a preset is written only if some step changed it.
 - A conflict in any step rejects the preset (or omits it with `--skip-conflicts`).
-- `factor` on a `move` step scales only the routes it moves. A `scale` step scales every
-  route of that modulator, including ones that arrived from an earlier step.
+- A depth key on `copy`/`reroute`/`add` affects only the routes that step creates or moves.
+  A `depth` step affects every route its selection matches, including ones an earlier
+  step moved or added.
 - Unknown keys, unknown modulators, bad numbers and oversized files are rejected rather
-  than ignored. `--name-suffix` overrides the recipe's suffix. `--recipe` cannot be
-  combined with `--from-modulator`, `--to-modulator`, `--scale-depth` or
-  `--retarget-destination`.
-- A bare name (no `/` and no `.toml`) only ever means a bundled recipe, so a stray file
-  in the current folder can never shadow one. Recipes are plain data: they cannot run code.
+  than ignored. `--name-suffix` overrides the recipe's suffix. `--recipe` cannot be combined
+  with route operations, depth options or `--modulator`/`--target`.
+- A bare name (no `/` and no `.toml`) only ever means a bundled recipe, so a stray file in
+  the current folder can never shadow one. Recipes are plain data: they cannot run code.
 
 ### Output names, banks and conflicts
 
 - Single presets and banks both produce **one new PGTX**, with the suffix appended to the
-  file name and to each converted preset's display name. If a name already ends with the
-  tag, a number is added (`Pad_PA` becomes `Pad_PA2`), so outputs never collide.
-- A bank keeps its internal bank name. Presets with nothing to change are omitted from
-  the output, rather than reimporting unchanged originals.
-- By default, a conflicting existing route rejects the **entire package** and nothing is
-  written. For a partial bank, explicitly request `--skip-conflicts`. It omits conflicted
-  presets and prints their names and reasons. It never merges, overwrites, or silently
-  discards existing routes.
-- If nothing can be converted, no package is written. Unsupported or corrupt presets
-  abort the package even with `--skip-conflicts`.
+  file name and to each edited preset's display name. If a name already ends with the tag,
+  a number is added (`Pad_PA` becomes `Pad_PA2`), so outputs never collide.
+- A bank keeps its internal bank name. Presets with nothing to change are omitted from the
+  output, rather than reimporting unchanged originals.
+- By default, a conflict rejects the **entire package** and nothing is written. For a
+  partial bank, explicitly request `--skip-conflicts`. It omits conflicted presets and
+  prints their names and reasons. It never merges, overwrites, or silently discards
+  existing routes.
+- If nothing can be changed, no package is written. Unsupported or corrupt presets abort
+  the package even with `--skip-conflicts`.
 - Output ZIP entries are always uncompressed, as Pigments writes them.
 
 ## What changes
 
-- Moving a route renames its key, for example
-  `Modulations_WT1 FrameIndex_Macro 1_Amount` becomes
-  `Modulations_WT1 FrameIndex_AT_Amount`. Retargeting renames the destination part
-  instead. Scaling rewrites the depth value.
-- Associated `SideChain` and `SideChainAmount` keys move with their primary route.
-  Their values are preserved (a sidechain's own amount is not scaled).
-- Explicit `Activated` flags also move with the route, preserving disabled routes.
+- Re-routing renames a route's keys, for example `Modulations_WT1 FrameIndex_Macro 1_Amount`
+  becomes `Modulations_WT1 FrameIndex_AT_Amount`. Copying and adding write new keys and
+  update the preset's parameter count; removing deletes keys and updates it. Depth changes
+  rewrite the depth value.
+- Associated `SideChain` and `SideChainAmount` keys travel with their route. Their values
+  are preserved (a sidechain's own amount is not changed by depth options).
+- Explicit `Activated` flags also travel with the route, preserving disabled routes.
 - The displayed preset name gains the suffix, using the correct byte-length prefix.
 
 All other preset bytes are retained, including embedded binary data, sample references,
@@ -222,7 +252,7 @@ unchanged. Converted preset entry filenames gain the suffix to match the display
   route, are not decoded or remapped. Existing sidechains are preserved.
 - Enable MPE is not stored in presets (compared presets saved with it on and off). Disable it manually
   in Pigments to release the Macro 1 knob. Moving its routes leaves that knob
-  available for new assignments, rather than retaining its old destinations.
+  available for new assignments, rather than retaining its old knob assignments.
 - AT and MPE Slide can have different response curves and semantics. The tool
   preserves numeric amounts; it does not claim identical expression for every
   controller or preset. Disabling MPE can also remove per-note pitch/slide support.
@@ -314,7 +344,7 @@ your own Arturia exports and must not be committed or shared.
 - **Batch runs** over a large personal library of factory presets parsed with no
   unsupported layouts, older formats included. About nine in ten presets converted.
   The rest were omitted because they had no Macro 1 routes or already had an AT route
-  on the same destination.
+  on the same knob.
 - **Manual import checks** of converted single presets and banks in Pigments 7.
 
 These checks validate stored data, not audible behavior. Audition converted presets

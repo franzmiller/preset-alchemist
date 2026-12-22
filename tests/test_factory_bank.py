@@ -65,7 +65,7 @@ class FactoryBankTests(unittest.TestCase):
             b.write_bytes(factory_fixture(name=b"Second"))
             data, members = build_bank([a, b], "Factory Copies")
             self.assertEqual(len(members), 2)
-            converted = convert_package(data, rule=AT_RULE)
+            converted = convert_package(data, operation=AT_RULE)
             self.assertEqual(len(converted.converted), 2)
             with zipfile.ZipFile(io.BytesIO(converted.data)) as archive:
                 for info in archive.infolist():

@@ -2,28 +2,25 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Recipes: an ordered list of route edits applied to every preset, loaded from TOML.
 
-    name = "Soft aftertouch"     # optional
-    suffix = "_soft"             # optional; default _PA
+    name = "Soft aftertouch"       # optional
+    description = "..."            # optional, shown by --list-recipes
+    suffix = "_soft"               # optional; default _PA
+    pinned = false                 # optional; pinned recipes are listed first
 
     [[step]]
-    op = "move"                  # move routes from one source to another
-    source = "Macro 1"
-    target = "AT"
-    factor = 0.6                 # optional: scale only the moved routes
+    op = "reroute"                 # move routes: add, remove, copy, reroute or depth
+    modulator = "Macro 1"          # which routes: a modulator and/or a target (knob)
+    to_modulator = "AT"            # where they go
+    scale_depth = 0.6              # optional depth change, applied to the moved routes
 
     [[step]]
-    op = "scale"                 # edit every route of a source in place
-    source = "MW"
-    factor = 0.5
+    op = "depth"                   # change depth of existing routes in place
+    modulator = "MW"
+    scale_depth = 0.5
 
-    [[step]]
-    op = "retarget"              # point routes at another parameter (needs --destinations)
-    from = "F1 Cutoff"
-    to = "F2 Cutoff"
-    source = "LFO 1"             # optional: only this source's routes
-
-Steps run in order, each on the output of the previous one. A step with nothing to
-do is skipped; a preset is written only if some step changed it.
+Depth keys: set_depth, scale_depth, shift_depth, min_depth, max_depth, invert_depth.
+Steps run in order, each on the output of the previous one. A step with nothing to do
+is skipped; a preset is written only if some step changed it.
 """
 
 from __future__ import annotations
@@ -34,22 +31,26 @@ from pathlib import Path
 import tomllib
 
 from ...errors import RecipeError
-from .rules import Retarget, Rule
+from .rules import KINDS, Depth, Step
 
 MAX_RECIPE_BYTES = 64 * 1024
 MAX_STEPS = 100
 _TOP_KEYS = {"name", "description", "suffix", "pinned", "step"}
+_DEPTH_KEYS = {"set_depth", "scale_depth", "shift_depth", "min_depth", "max_depth", "invert_depth"}
+_SELECT = {"modulator", "target"}
 _STEP_KEYS = {
-    "move": {"op", "source", "target", "factor"},
-    "scale": {"op", "source", "factor"},
-    "retarget": {"op", "from", "to", "source"},
+    "add": {"op"} | _SELECT | {"set_depth"},
+    "remove": {"op"} | _SELECT,
+    "copy": {"op"} | _SELECT | {"to_modulator", "to_target"} | _DEPTH_KEYS,
+    "reroute": {"op"} | _SELECT | {"to_modulator", "to_target"} | _DEPTH_KEYS,
+    "depth": {"op"} | _SELECT | _DEPTH_KEYS,
 }
-_REQUIRED = {"move": {"source", "target"}, "scale": {"source", "factor"}, "retarget": {"from", "to"}}
+assert set(_STEP_KEYS) == set(KINDS)
 
 
 @dataclass(frozen=True)
 class Recipe:
-    steps: tuple[Rule | Retarget, ...]
+    steps: tuple[Step, ...]
     suffix: str | None = None
     name: str = ""
     description: str = ""
@@ -60,24 +61,18 @@ class Recipe:
             raise RecipeError("A recipe needs at least one step")
         if len(self.steps) > MAX_STEPS:
             raise RecipeError(f"Too many steps (limit {MAX_STEPS})")
-        try:  # validate the suffix exactly as for a single rule
-            Rule("Macro 1", "AT", self.suffix)
+        try:  # validate the suffix exactly as for a single step
+            Step("remove", modulator="AT", suffix=self.suffix)
         except ValueError as exc:
             raise RecipeError(str(exc)) from exc
 
     @property
     def name_suffix(self) -> str:
-        if self.suffix is not None:
-            return self.suffix
-        return self.steps[0].name_suffix if len(self.steps) == 1 else "_PA"
+        return self.suffix if self.suffix is not None else "_PA"
 
     @property
-    def needs_destinations(self) -> bool:
-        return any(isinstance(step, Retarget) for step in self.steps)
-
-    @classmethod
-    def from_rule(cls, rule: Rule | Retarget) -> Recipe:
-        return cls((rule,), rule.suffix)
+    def needs_targets(self) -> bool:
+        return any(step.needs_targets for step in self.steps)
 
     @classmethod
     def from_toml(cls, text: str) -> Recipe:
@@ -99,33 +94,37 @@ class Recipe:
         if len(raw_steps) > MAX_STEPS:
             raise RecipeError(f"Too many steps (limit {MAX_STEPS})")
         steps = []
-        for number, step in enumerate(raw_steps, 1):
+        for number, raw in enumerate(raw_steps, 1):
             where = f"step {number}"
-            op = step.get("op")
+            op = raw.get("op")
             if op not in _STEP_KEYS:
                 raise RecipeError(f"{where}: op must be one of {', '.join(sorted(_STEP_KEYS))}")
-            extra = set(step) - _STEP_KEYS[op]
+            extra = set(raw) - _STEP_KEYS[op]
             if extra:
                 raise RecipeError(f"{where}: unknown key(s) for {op}: {', '.join(sorted(extra))}")
-            missing = _REQUIRED[op] - set(step)
-            if missing:
-                raise RecipeError(f"{where}: missing {', '.join(sorted(missing))}")
-            for key in ("source", "target", "from", "to"):
-                if key in step and not isinstance(step[key], str):
+            for key in ("modulator", "target", "to_modulator", "to_target"):
+                if key in raw and not isinstance(raw[key], str):
                     raise RecipeError(f"{where}: {key} must be a string")
-            factor = step.get("factor")
-            if factor is not None and (isinstance(factor, bool) or not isinstance(factor, (int, float))):
-                raise RecipeError(f"{where}: factor must be a number")
+            numbers = {}
+            for key in _DEPTH_KEYS - {"invert_depth"}:
+                if key in raw:
+                    value = raw[key]
+                    if isinstance(value, bool) or not isinstance(value, (int, float)):
+                        raise RecipeError(f"{where}: {key} must be a number")
+                    numbers[key] = float(value)
+            if "invert_depth" in raw:
+                if not isinstance(raw["invert_depth"], bool):
+                    raise RecipeError(f"{where}: invert_depth must be true or false")
+                if raw["invert_depth"]:
+                    numbers["scale_depth"] = -numbers.get("scale_depth", 1.0)
             try:
-                if op == "retarget":
-                    steps.append(Retarget(step["from"], step["to"], step.get("source")))
-                elif op == "move":
-                    steps.append(Rule(step["source"], step["target"], None, None if factor is None else float(factor)))
-                else:
-                    steps.append(Rule(step["source"], step["source"], None, float(factor)))
-            except ValueError as exc:  # PresetError from Rule validation
+                depth = Depth(**numbers) if numbers else None
+                steps.append(Step(op, raw.get("modulator"), raw.get("target"), raw.get("to_modulator"),
+                                  raw.get("to_target"), depth))
+            except ValueError as exc:  # PresetError from validation
                 raise RecipeError(f"{where}: {exc}") from exc
-        return cls(tuple(steps), doc.get("suffix"), doc.get("name", ""), doc.get("description", ""), doc.get("pinned", False))
+        return cls(tuple(steps), doc.get("suffix"), doc.get("name", ""), doc.get("description", ""),
+                   doc.get("pinned", False))
 
     @classmethod
     def from_file(cls, path: Path) -> Recipe:
@@ -159,4 +158,3 @@ def resolve_recipe(argument: str) -> Recipe:
                 "To use a file, give its path ending in .toml")
         return bundled[argument]
     return Recipe.from_file(Path(argument))
-

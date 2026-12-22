@@ -1,86 +1,102 @@
 # SPDX-FileCopyrightText: 2026 Franz Miller
 # SPDX-License-Identifier: AGPL-3.0-or-later
-import contextlib
-import io
+"""Recipe files: parsing, strictness, and the bundled recipes."""
+import os
 from pathlib import Path
 import tempfile
 import unittest
-import zipfile
 
-from preset_alchemist.cli import main
-from preset_alchemist.errors import PresetError, RecipeError, RouteConflict
-from preset_alchemist.products.pigments.package import convert_package
-from preset_alchemist.products.pigments.preset import Preset
-from preset_alchemist.products.pigments.recipe import MAX_RECIPE_BYTES, MAX_STEPS, Recipe, builtin_recipes
-from preset_alchemist.products.pigments.rules import Rule
-from test_converter import fixture
-from test_packages import package
+from preset_alchemist.errors import PresetError, RecipeError
+from preset_alchemist.products.pigments.recipe import (
+    MAX_RECIPE_BYTES, MAX_STEPS, Recipe, builtin_recipes, resolve_recipe,
+)
 
-SOFT = """
-name = "Soft"
-suffix = "_soft"
+FULL = """
+name = "Everything"
+description = "one of each"
+suffix = "_all"
+pinned = true
 
 [[step]]
-op = "move"
-source = "Macro 1"
-target = "AT"
-factor = 0.5
+op = "add"
+modulator = "LFO 1"
+target = "F1 Cutoff"
+set_depth = 0.5
 
 [[step]]
-op = "scale"
-source = "MW"
-factor = 0.5
+op = "remove"
+modulator = "Velo"
+
+[[step]]
+op = "copy"
+modulator = "AT"
+to_target = "F2 Cutoff"
+scale_depth = 0.5
+
+[[step]]
+op = "reroute"
+modulator = "Macro 1"
+to_modulator = "AT"
+invert_depth = true
+
+[[step]]
+op = "depth"
+min_depth = -0.5
+max_depth = 0.5
 """
 
-
-def values(data):
-    return {f.key: f.value for f in Preset.parse(data).fields}
-
-
-def sample():
-    return fixture([
-        (b"Modulations_Cutoff_Macro 1_Amount", b"0.75"),
-        (b"Modulations_Pan_AT_Amount", b"0.75"),        # pre-existing AT route elsewhere
-        (b"Modulations_Pitch_MW_Amount", b"0.75"),
-    ])
+STEP = 'op = "remove"\nmodulator = "AT"\n'
 
 
 class ParseTests(unittest.TestCase):
-    def test_valid_recipe(self):
-        recipe = Recipe.from_toml(SOFT)
-        self.assertEqual(recipe.name, "Soft")
-        self.assertEqual(recipe.name_suffix, "_soft")
-        self.assertEqual([(s.source, s.target, s.scale) for s in recipe.steps],
-                         [("Macro 1", "AT", 0.5), ("MW", "MW", 0.5)])
+    def test_every_operation_parses(self):
+        recipe = Recipe.from_toml(FULL)
+        self.assertEqual([s.kind for s in recipe.steps], ["add", "remove", "copy", "reroute", "depth"])
+        self.assertEqual((recipe.name, recipe.description, recipe.name_suffix, recipe.pinned), ("Everything", "one of each", "_all", True))
+        self.assertEqual(recipe.steps[0].depth.set_depth, 0.5)
+        self.assertEqual(recipe.steps[3].depth.scale_depth, -1.0)          # invert_depth
+        self.assertEqual((recipe.steps[4].depth.min_depth, recipe.steps[4].depth.max_depth), (-0.5, 0.5))
+        self.assertTrue(recipe.needs_targets)                              # add and to_target write knob names
 
-    def test_default_suffix_is_pa_and_an_explicit_suffix_wins(self):
-        two = Recipe.from_toml('[[step]]\nop="move"\nsource="LFO 1"\ntarget="LFO 2"\n')
-        self.assertEqual(two.name_suffix, "_PA")
-        one = Recipe.from_toml('[[step]]\nop="move"\nsource="Macro 1"\ntarget="AT"\n')
-        self.assertEqual(one.name_suffix, "_PA")
-        pinned = Recipe.from_toml('suffix="_AT"\n[[step]]\nop="move"\nsource="Macro 1"\ntarget="AT"\n')
-        self.assertEqual(pinned.name_suffix, "_AT")
+    def test_defaults(self):
+        recipe = Recipe.from_toml(f"[[step]]\n{STEP}")
+        self.assertEqual((recipe.name_suffix, recipe.pinned, recipe.description), ("_PA", False, ""))
+        self.assertFalse(recipe.needs_targets)
+
+    def test_invert_combines_with_scale(self):
+        recipe = Recipe.from_toml('[[step]]\nop="depth"\nscale_depth=0.5\ninvert_depth=true\n')
+        self.assertEqual(recipe.steps[0].depth.scale_depth, -0.5)
 
     def test_malformed_recipes_rejected(self):
-        step = 'op="move"\nsource="Macro 1"\ntarget="AT"\n'
         bad = {
             "not toml": "this is = = not toml",
             "no steps": 'name = "x"',
             "steps not tables": "step = [1, 2]",
-            "unknown top key": f"colour = 1\n[[step]]\n{step}",
-            "unknown op": '[[step]]\nop="delete"\nsource="AT"\n',
-            "missing op": '[[step]]\nsource="AT"\n',
-            "unknown step key": f"[[step]]\n{step}speed = 2\n",
-            "missing target": '[[step]]\nop="move"\nsource="AT"\n',
-            "scale needs factor": '[[step]]\nop="scale"\nsource="AT"\n',
-            "bool factor": '[[step]]\nop="scale"\nsource="AT"\nfactor=true\n',
-            "string factor": '[[step]]\nop="scale"\nsource="AT"\nfactor="2"\n',
-            "unknown source": '[[step]]\nop="move"\nsource="Bogus"\ntarget="AT"\n',
-            "same source and target": '[[step]]\nop="move"\nsource="AT"\ntarget="AT"\n',
-            "nan factor": '[[step]]\nop="scale"\nsource="AT"\nfactor=nan\n',
-            "bad suffix": f'suffix="../x"\n[[step]]\n{step}',
-            "non-string suffix": f"suffix=3\n[[step]]\n{step}",
-            "too many steps": ("[[step]]\n" + step) * (MAX_STEPS + 1),
+            "unknown top key": f"colour = 1\n[[step]]\n{STEP}",
+            "unknown op": '[[step]]\nop="explode"\nmodulator="AT"\n',
+            "old op names are gone": '[[step]]\nop="move"\nsource="AT"\ntarget="MW"\n',
+            "missing op": '[[step]]\nmodulator="AT"\n',
+            "unknown step key": f"[[step]]\n{STEP}speed = 2\n",
+            "key from another op": '[[step]]\nop="remove"\nmodulator="AT"\nscale_depth=2\n',
+            "add with depth key": '[[step]]\nop="add"\nmodulator="AT"\ntarget="F1 Cutoff"\nscale_depth=2\n',
+            "remove everything": '[[step]]\nop="remove"\n',
+            "reroute goes nowhere": '[[step]]\nop="reroute"\nmodulator="AT"\n',
+            "reroute to itself": '[[step]]\nop="reroute"\nmodulator="AT"\nto_modulator="AT"\n',
+            "depth without options": '[[step]]\nop="depth"\n',
+            "bool depth": '[[step]]\nop="depth"\nscale_depth=true\n',
+            "string depth": '[[step]]\nop="depth"\nscale_depth="2"\n',
+            "nan depth": '[[step]]\nop="depth"\nscale_depth=nan\n',
+            "inf depth": '[[step]]\nop="depth"\nshift_depth=inf\n',
+            "out of range set": '[[step]]\nop="depth"\nset_depth=3\n',
+            "set plus scale": '[[step]]\nop="depth"\nset_depth=0.1\nscale_depth=2\n',
+            "invert not bool": '[[step]]\nop="depth"\ninvert_depth=1\n',
+            "unknown modulator": '[[step]]\nop="remove"\nmodulator="Bogus"\n',
+            "bad knob": '[[step]]\nop="remove"\ntarget="a_b"\n',
+            "non-string modulator": '[[step]]\nop="remove"\nmodulator=3\n',
+            "bad suffix": f'suffix="../x"\n[[step]]\n{STEP}',
+            "non-string suffix": f"suffix=3\n[[step]]\n{STEP}",
+            "non-bool pinned": f'pinned="yes"\n[[step]]\n{STEP}',
+            "too many steps": ("[[step]]\n" + STEP) * (MAX_STEPS + 1),
         }
         for label, text in bad.items():
             with self.subTest(label), self.assertRaises(RecipeError):
@@ -97,110 +113,38 @@ class ParseTests(unittest.TestCase):
         self.assertTrue(issubclass(RecipeError, PresetError))
 
 
-class ApplyTests(unittest.TestCase):
-    def test_steps_apply_in_order_and_name_is_tagged_once(self):
-        result, routes = Preset.parse(sample()).convert(Recipe.from_toml(SOFT))
-        v = values(result)
-        self.assertEqual(Preset.parse(result).name, b"Example_soft")
-        self.assertEqual(v[b"Modulations_Cutoff_AT_Amount"], b"0.625")   # moved, then x0.5: +0.5 -> +0.25
-        self.assertEqual(v[b"Modulations_Pitch_MW_Amount"], b"0.625")    # scaled in place
-        self.assertEqual(v[b"Modulations_Pan_AT_Amount"], b"0.75")       # pre-existing AT untouched by move factor
-        self.assertEqual(routes, ["Cutoff", "Pitch"])
-
-    def test_move_factor_matches_two_manual_runs(self):
-        recipe = Recipe((Rule("Macro 1", "AT", None, 0.5), Rule("MW", "MW", None, 0.5)))
-        one_shot, _ = Preset.parse(sample()).convert(recipe)
-        first, _ = Preset.parse(sample()).convert(Rule("Macro 1", "AT", scale=0.5))
-        second, _ = Preset.parse(first).convert(Rule("MW", "MW", scale=0.5))
-        a, b = values(one_shot), values(second)
-        self.assertEqual({k: v for k, v in a.items()}, {k: v for k, v in b.items()})
-
-    def test_step_with_nothing_to_do_is_skipped(self):
-        data = fixture([(b"Modulations_Cutoff_Macro 1_Amount", b"0.75")])   # no MW routes
-        result, _ = Preset.parse(data).convert(Recipe.from_toml(SOFT))
-        self.assertIn(b"Modulations_Cutoff_AT_Amount", values(result))
-
-    def test_nothing_matches_means_no_output(self):
-        result, why = Preset.parse(fixture()).convert(Recipe.from_toml(SOFT))
-        self.assertIsNone(result)
-        self.assertEqual(why, ["no matching routes"])
-
-    def test_conflict_in_any_step_rejects_preset(self):
-        data = fixture([
-            (b"Modulations_Cutoff_Macro 1_Amount", b"0.75"),
-            (b"Modulations_Cutoff_AT_Amount", b"0.6"),
-        ])
-        with self.assertRaises(RouteConflict):
-            Preset.parse(data).convert(Recipe.from_toml(SOFT))
-
-    def test_later_step_sees_earlier_output(self):
-        recipe = Recipe.from_toml(
-            '[[step]]\nop="move"\nsource="Macro 1"\ntarget="AT"\n'
-            '[[step]]\nop="move"\nsource="AT"\ntarget="MW"\n')
-        data = fixture([(b"Modulations_Cutoff_Macro 1_Amount", b"0.75")])
-        result, _ = Preset.parse(data).convert(recipe)
-        v = values(result)
-        self.assertIn(b"Modulations_Cutoff_MW_Amount", v)
-        self.assertNotIn(b"Modulations_Cutoff_AT_Amount", v)
-
-    def test_recipe_on_a_package_and_conflict_policy(self):
-        good = ("Pigments/User/B/Good", sample())
-        clash = ("Pigments/User/B/Clash", fixture([
-            (b"Modulations_Cutoff_Macro 1_Amount", b"0.75"), (b"Modulations_Cutoff_AT_Amount", b"0.6")]))
-        none = ("Pigments/User/B/None", fixture(name=b"None"))
-        recipe = Recipe.from_toml(SOFT)
-        with self.assertRaises(RouteConflict):
-            convert_package(package([good, clash, none]), rule=recipe)
-        result = convert_package(package([good, clash, none]), rule=recipe, skip_conflicts=True)
-        with zipfile.ZipFile(io.BytesIO(result.data)) as z:
-            self.assertEqual(z.namelist(), ["Pigments/User/B/Good_soft"])
-
-
-class CliTests(unittest.TestCase):
-    def run_cli(self, *args):
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            try:
-                code = main([str(a) for a in args])
-            except SystemExit as exc:
-                code = exc.code
-        return code, out.getvalue(), err.getvalue()
-
-    def test_cli_recipe_and_suffix_override(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "Example").write_bytes(sample())
-            (root / "soft.toml").write_text(SOFT)
-            code, out, _ = self.run_cli(root / "Example", "--recipe", root / "soft.toml", "--output-folder", root / "o")
-            self.assertEqual(code, 0, out)
-            self.assertTrue((root / "o" / "Example_soft").exists())
-            code, _, _ = self.run_cli(root / "Example", "--recipe", root / "soft.toml", "--name-suffix", "_x", "--output-folder", root / "o2")
-            self.assertEqual(code, 0)
-            self.assertTrue((root / "o2" / "Example_x").exists())
-
-    def test_cli_rejects_bad_combinations_and_files(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "Example").write_bytes(sample())
-            (root / "soft.toml").write_text(SOFT)
-            (root / "bad.toml").write_text("colour = 1")
-            for extra in (["--from-modulator", "AT"], ["--to-modulator", "AT"], ["--scale-depth", "2"]):
-                with self.subTest(extra=extra):
-                    code, _, err = self.run_cli(root / "Example", "--recipe", root / "soft.toml", *extra)
-                    self.assertEqual(code, 2)
-                    self.assertIn("cannot be combined", err)
-            self.assertEqual(self.run_cli(root / "Example", "--recipe", root / "bad.toml")[0], 2)
-            self.assertEqual(self.run_cli(root / "Example", "--recipe", root / "missing.toml")[0], 2)
-
+class BundledRecipeTests(unittest.TestCase):
     def test_bundled_recipes_parse_and_exactly_one_is_pinned(self):
         bundled = builtin_recipes()
         self.assertGreaterEqual(len(bundled), 2)
-        self.assertIn("mpe-to-at", bundled)
         for name, recipe in bundled.items():
             with self.subTest(name):
                 self.assertGreaterEqual(len(recipe.steps), 1)
                 self.assertTrue(recipe.description)
         self.assertEqual([n for n, r in bundled.items() if r.pinned], ["mpe-to-at"])
+
+    def test_mpe_to_at_is_one_reroute_tagged_at(self):
+        recipe = builtin_recipes()["mpe-to-at"]
+        (step,) = recipe.steps
+        self.assertEqual((step.kind, step.modulator, step.to_modulator), ("reroute", "Macro 1", "AT"))
+        self.assertEqual(recipe.name_suffix, "_AT")
+        self.assertFalse(recipe.needs_targets)
+
+    def test_name_versus_path_resolution(self):
+        self.assertEqual(resolve_recipe("mpe-to-at").name, "MPE to AT")
+        with self.assertRaisesRegex(RecipeError, "No bundled recipe named 'nope'.*mpe-to-at"):
+            resolve_recipe("nope")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "mpe-to-at").write_text("garbage")                      # must not shadow the bundled one
+            (Path(tmp) / "mine.toml").write_text(f"[[step]]\n{STEP}")
+            old = os.getcwd()
+            os.chdir(tmp)
+            try:
+                self.assertEqual(resolve_recipe("mpe-to-at").name, "MPE to AT")
+                self.assertEqual(len(resolve_recipe("./mine.toml").steps), 1)
+                self.assertEqual(len(resolve_recipe("mine.toml").steps), 1)
+            finally:
+                os.chdir(old)
 
 
 if __name__ == "__main__":

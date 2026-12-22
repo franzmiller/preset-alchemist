@@ -5,12 +5,12 @@ description = "MPE slide (Macro 1) to aftertouch at 60% depth, mod wheel halved"
 suffix = "_soft"
 
 [[step]]
-op = "move"
-source = "Macro 1"
-target = "AT"
-factor = 0.6        # scales only the routes that were moved
+op = "reroute"
+modulator = "Macro 1"
+to_modulator = "AT"
+scale_depth = 0.6        # applies only to the routes that were moved
 
 [[step]]
-op = "scale"
-source = "MW"
-factor = 0.5        # edits every MW route in place
+op = "depth"
+modulator = "MW"
+scale_depth = 0.5        # every mod-wheel route, in place

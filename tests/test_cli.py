@@ -1,19 +1,17 @@
 # SPDX-FileCopyrightText: 2026 Franz Miller
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Command-line behavior: no default operation, explicit option names, bundled recipes."""
+"""Command-line behavior: no default operation, explicit names, route operations, depth options."""
 import contextlib
 import io
-import os
 from pathlib import Path
 import tempfile
 import unittest
 
 from preset_alchemist.cli import main
-from preset_alchemist.errors import RecipeError
 from preset_alchemist.products.pigments.factory_bank import main as bank_main
 from preset_alchemist.products.pigments.preset import Preset
-from preset_alchemist.products.pigments.recipe import resolve_recipe
 from test_converter import fixture
+from test_packages import package
 
 
 def run(entry, *args):
@@ -27,117 +25,233 @@ def run(entry, *args):
 
 
 def sample():
-    return fixture([(b"Modulations_Cutoff_Macro 1_Amount", b"0.75")])
+    return fixture([
+        (b"Modulations_F1 Cutoff_Macro 1_Amount", b"0.75"),
+        (b"Modulations_F1 Cutoff_AT_Amount", b"0.625"),
+        (b"Modulations_F1 Resonance_MW_Amount", b"0.6"),
+    ])
 
 
-class NoDefaultOperationTests(unittest.TestCase):
+def values(path):
+    return {f.key: f.value for f in Preset.parse(Path(path).read_bytes()).fields}
+
+
+class Workspace(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.src = self.root / "Example"
+        self.src.write_bytes(sample())
+        self.targets = self.root / "targets.txt"
+        self.targets.write_text("F1 Cutoff\nF2 Cutoff\nF1 Resonance\n")
+
+    def out(self, name):
+        return self.root / "o" / name
+
+    def listing(self):
+        return sorted(p.name for p in self.root.iterdir())
+
+
+class NoDefaultOperationTests(Workspace):
     def test_nothing_chosen_changes_nothing_and_explains(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "Example"
-            src.write_bytes(sample())
-            code, out, err = run(main, src)
-            self.assertEqual(code, 2)
-            self.assertIn("no operation chosen", err)
-            self.assertIn("--recipe", err)
-            self.assertIn("--from-modulator", err)
-            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["Example"])
+        code, _, err = run(main, self.src)
+        self.assertEqual(code, 2)
+        for text in ("no operation chosen", "--recipe", "--add-route", "--re-route", "--scale-depth"):
+            self.assertIn(text, err)
+        self.assertEqual(self.listing(), ["Example", "targets.txt"])
+
+    def test_only_selectors_is_still_no_operation(self):
+        self.assertEqual(run(main, self.src, "--modulator", "AT")[0], 2)
 
     def test_invalid_combinations(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "Example"
-            src.write_bytes(sample())
-            cases = {
-                "to without from": ["--to-modulator", "AT"],
-                "scale without from": ["--scale-depth", "2"],
-                "from alone": ["--from-modulator", "AT"],
-                "recipe + from": ["--recipe", "mpe-to-at", "--from-modulator", "AT"],
-                "recipe + scale": ["--recipe", "mpe-to-at", "--scale-depth", "2"],
-                "list + operation": ["--list-routes", "--recipe", "mpe-to-at"],
-                "two lists": ["--list-routes", "--list-destinations"],
-                "unknown modulator": ["--from-modulator", "Bogus", "--to-modulator", "AT"],
-                "same modulator, no scale": ["--from-modulator", "AT", "--to-modulator", "AT"],
-            }
-            for label, extra in cases.items():
-                with self.subTest(label):
-                    code, _, err = run(main, src, *extra)
-                    self.assertEqual(code, 2, err)
-            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["Example"])
+        cases = {
+            "two route operations": ["--add-route", "--remove-route", "--modulator", "AT", "--target", "F1 Cutoff"],
+            "recipe + route op": ["--recipe", "mpe-to-at", "--remove-route", "--modulator", "AT"],
+            "recipe + depth": ["--recipe", "mpe-to-at", "--scale-depth", "2"],
+            "recipe + selector": ["--recipe", "mpe-to-at", "--modulator", "AT"],
+            "list + operation": ["--list-routes", "--recipe", "mpe-to-at"],
+            "list + depth": ["--list-targets", "--scale-depth", "2"],
+            "two lists": ["--list-routes", "--list-targets"],
+            "to-modulator without route op": ["--scale-depth", "2", "--to-modulator", "AT"],
+            "re-route without selector": ["--re-route", "--to-modulator", "AT"],
+            "re-route without destination": ["--re-route", "--modulator", "AT"],
+            "copy to itself": ["--copy-route", "--modulator", "AT", "--to-modulator", "AT"],
+            "remove everything": ["--remove-route"],
+            "add needs both": ["--add-route", "--modulator", "AT"],
+            "add with scale": ["--add-route", "--modulator", "AT", "--target", "F1 Cutoff", "--scale-depth", "2"],
+            "add at zero": ["--add-route", "--modulator", "AT", "--target", "F1 Cutoff", "--set-depth", "0"],
+            "set + scale": ["--set-depth", "0.5", "--scale-depth", "2"],
+            "min above max": ["--min-depth", "0.5", "--max-depth", "0.1"],
+            "depth out of range": ["--set-depth", "3"],
+            "unknown modulator": ["--remove-route", "--modulator", "Bogus"],
+            "bad knob name": ["--remove-route", "--target", "a_b"],
+        }
+        for label, extra in cases.items():
+            with self.subTest(label):
+                code, _, err = run(main, self.src, *extra, "--targets-file", self.targets)
+                self.assertEqual(code, 2, err)
+        self.assertEqual(self.listing(), ["Example", "targets.txt"])
 
     def test_input_path_required_except_for_list_recipes(self):
         self.assertEqual(run(main, "--recipe", "mpe-to-at")[0], 2)
         self.assertEqual(run(main, "--list-recipes")[0], 0)
 
 
-class OptionNameTests(unittest.TestCase):
+class OptionNameTests(Workspace):
     def test_old_and_abbreviated_names_are_rejected(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "Example"
-            src.write_bytes(sample())
-            for flag in (["--output", tmp], ["--source", "AT"], ["--target", "AT"], ["--scale", "2"],
-                         ["--suffix", "_x"], ["--inspect"], ["--retarget", "A", "B"], ["--destinations", "x"],
-                         ["--output-fold", tmp], ["--recipe-x"]):
-                with self.subTest(flag=flag):
-                    self.assertEqual(run(main, src, "--recipe", "mpe-to-at", *flag)[0], 2)
+        for flag in (["--output", "x"], ["--output-folder", "x"], ["--source", "AT"], ["--from-modulator", "AT"],
+                     ["--scale", "2"], ["--suffix", "_x"], ["--inspect"], ["--retarget", "A", "B"],
+                     ["--retarget-destination", "A", "B"], ["--destinations", "x"], ["--destinations-file", "x"],
+                     ["--list-destinations"], ["--mod", "AT"], ["--pa", "x"], ["--recipe-x"]):
+            with self.subTest(flag=flag):
+                self.assertEqual(run(main, self.src, "--recipe", "mpe-to-at", *flag)[0], 2)
 
     def test_bank_builder_names(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            for flag in (["--bank", "B", "--output", tmp + "/x.pgtx"], ["--bank-name", "B", "--output", tmp + "/x.pgtx"]):
-                with self.subTest(flag=flag):
-                    self.assertEqual(run(bank_main, tmp, *flag)[0], 2)
+        for flag in (["--bank", "B", "--output", self.root / "x.pgtx"],
+                     ["--bank-name", "B", "--output", self.root / "x.pgtx"]):
+            with self.subTest(flag=flag):
+                self.assertEqual(run(bank_main, self.root, *flag)[0], 2)
+
+    def test_help_uses_knob_and_parameter_wording(self):
+        _, out, _ = run(main, "--help")
+        for text in ("knob", "parameter", "--path", "--modulator", "--target", "--re-route"):
+            self.assertIn(text, out)
+        self.assertNotIn("destination", out.lower())
 
 
-class BundledRecipeTests(unittest.TestCase):
+class RecipeCliTests(Workspace):
     def test_list_recipes_shows_pinned_first(self):
         code, out, _ = run(main, "--list-recipes")
-        lines = [l for l in out.splitlines() if l.strip() and not l.startswith("*  ")]
         self.assertEqual(code, 0)
         self.assertTrue(out.splitlines()[0].startswith("* mpe-to-at"))
         self.assertIn("soft-aftertouch", out)
-        self.assertIn("pinned", out)
 
-    def test_mpe_to_at_matches_the_old_default_behavior(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "Example"
-            src.write_bytes(sample())
-            code, out, _ = run(main, src, "--recipe", "mpe-to-at", "--output-folder", Path(tmp) / "o")
-            self.assertEqual(code, 0, out)
-            result = (Path(tmp) / "o" / "Example_AT").read_bytes()
-            preset = Preset.parse(result)
-            self.assertEqual(preset.name, b"Example_AT")
-            self.assertIn(b"Modulations_Cutoff_AT_Amount", {f.key for f in preset.fields})
+    def test_mpe_to_at(self):
+        self.src.write_bytes(fixture([(b"Modulations_F1 Cutoff_Macro 1_Amount", b"0.75")]))
+        code, out, _ = run(main, self.src, "--recipe", "mpe-to-at", "--path", self.root / "o")
+        self.assertEqual(code, 0, out)
+        v = values(self.out("Example_AT"))
+        self.assertEqual(Preset.parse(self.out("Example_AT").read_bytes()).name, b"Example_AT")
+        self.assertNotIn(b"Modulations_F1 Cutoff_Macro 1_Amount", v)
+        self.assertEqual(v[b"Modulations_F1 Cutoff_AT_Amount"], b"0.75")
+
+    def test_mpe_to_at_refuses_a_preset_that_already_has_an_at_route_there(self):
+        code, _, err = run(main, self.src, "--recipe", "mpe-to-at", "--path", self.root / "o")   # sample() has both
+        self.assertEqual(code, 1)
+        self.assertIn("already routes", err)
+        self.assertFalse((self.root / "o").exists())
 
     def test_name_suffix_overrides_the_recipe(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "Example"
-            src.write_bytes(sample())
-            self.assertEqual(run(main, src, "--recipe", "mpe-to-at", "--name-suffix", "_x", "--output-folder", Path(tmp) / "o")[0], 0)
-            self.assertTrue((Path(tmp) / "o" / "Example_x").exists())
+        self.src.write_bytes(fixture([(b"Modulations_F1 Cutoff_Macro 1_Amount", b"0.75")]))
+        self.assertEqual(run(main, self.src, "--recipe", "mpe-to-at", "--name-suffix", "_x", "--path", self.root / "o")[0], 0)
+        self.assertTrue(self.out("Example_x").exists())
 
-    def test_name_versus_path_resolution(self):
-        self.assertEqual(resolve_recipe("mpe-to-at").name, "MPE to AT")
-        with self.assertRaisesRegex(RecipeError, "No bundled recipe named 'nope'.*mpe-to-at"):
-            resolve_recipe("nope")
-        with tempfile.TemporaryDirectory() as tmp:
-            # A file with a bundled recipe's bare name must not shadow it.
-            (Path(tmp) / "mpe-to-at").write_text("garbage")
-            (Path(tmp) / "mine.toml").write_text('[[step]]\nop="move"\nsource="LFO 1"\ntarget="LFO 2"\n')
-            old = os.getcwd()
-            os.chdir(tmp)
-            try:
-                self.assertEqual(resolve_recipe("mpe-to-at").name, "MPE to AT")
-                self.assertEqual(len(resolve_recipe("./mine.toml").steps), 1)
-                self.assertEqual(len(resolve_recipe("mine.toml").steps), 1)
-            finally:
-                os.chdir(old)
 
-    def test_explicit_moves_still_work_without_a_recipe(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "Example"
-            src.write_bytes(fixture([(b"Modulations_Cutoff_AT_Amount", b"0.75")]))
-            code, _, _ = run(main, src, "--from-modulator", "AT", "--scale-depth", "0.5", "--output-folder", Path(tmp) / "o")
-            self.assertEqual(code, 0)
-            fields = {f.key: f.value for f in Preset.parse((Path(tmp) / "o" / "Example_PA").read_bytes()).fields}
-            self.assertEqual(fields[b"Modulations_Cutoff_AT_Amount"], b"0.625")
+class RouteOperationCliTests(Workspace):
+    def test_re_route_modulator_needs_no_targets_file(self):
+        code, out, _ = run(main, self.src, "--re-route", "--modulator", "MW", "--to-modulator", "Velo", "--path", self.root / "o")
+        self.assertEqual(code, 0, out)
+        v = values(self.out("Example_PA"))
+        self.assertIn(b"Modulations_F1 Resonance_Velo_Amount", v)
+        self.assertNotIn(b"Modulations_F1 Resonance_MW_Amount", v)
+
+    def test_writing_a_knob_needs_the_targets_file(self):
+        args = ["--re-route", "--target", "F1 Resonance", "--to-target", "F2 Cutoff", "--path", self.root / "o"]
+        code, _, err = run(main, self.src, *args)
+        self.assertEqual(code, 2)
+        self.assertIn("--targets-file", err)
+        self.assertFalse((self.root / "o").exists())
+        self.assertEqual(run(main, self.src, *args, "--targets-file", self.targets)[0], 0)
+        self.assertIn(b"Modulations_F2 Cutoff_MW_Amount", values(self.out("Example_PA")))
+
+    def test_copy_add_remove(self):
+        before = self.src.read_bytes()
+        run(main, self.src, "--copy-route", "--modulator", "AT", "--to-target", "F2 Cutoff", "--targets-file", self.targets, "--path", self.root / "o")
+        v = values(self.out("Example_PA"))
+        self.assertIn(b"Modulations_F2 Cutoff_AT_Amount", v)
+        self.assertIn(b"Modulations_F1 Cutoff_AT_Amount", v)
+        run(main, self.src, "--add-route", "--modulator", "Velo", "--target", "F2 Cutoff", "--set-depth", "0.5",
+            "--targets-file", self.targets, "--name-suffix", "_add", "--path", self.root / "o")
+        self.assertEqual(values(self.out("Example_add"))[b"Modulations_F2 Cutoff_Velo_Amount"], b"0.75")
+        run(main, self.src, "--remove-route", "--modulator", "MW", "--name-suffix", "_rm", "--path", self.root / "o")
+        self.assertNotIn(b"Modulations_F1 Resonance_MW_Amount", values(self.out("Example_rm")))
+        self.assertEqual(self.src.read_bytes(), before)                      # input never modified
+
+    def test_dry_run_writes_nothing(self):
+        code, out, _ = run(main, self.src, "--remove-route", "--modulator", "MW", "--dry-run", "--path", self.root / "o")
+        self.assertEqual(code, 0)
+        self.assertIn("WOULD WRITE", out)
+        self.assertFalse((self.root / "o").exists())
+
+    def test_conflict_rejects_the_bank_unless_skipped(self):
+        # Macro 1 -> AT collides with the existing AT route on F1 Cutoff in "Clash" only
+        bank = self.root / "Bank.pgtx"
+        bank.write_bytes(package([
+            ("Pigments/User/B/Clash", sample()),
+            ("Pigments/User/B/Fine", fixture([(b"Modulations_F1 Cutoff_Macro 1_Amount", b"0.75")], name=b"Fine")),
+        ]))
+        args = ["--re-route", "--modulator", "Macro 1", "--to-modulator", "AT", "--path", self.root / "o"]
+        code, _, err = run(main, bank, *args)
+        self.assertEqual(code, 1)
+        self.assertIn("already routes", err)
+        self.assertFalse((self.root / "o").exists())
+        code, out, _ = run(main, bank, *args, "--skip-conflicts")
+        self.assertEqual(code, 0, out)
+        self.assertIn("SKIP", out)
+        self.assertTrue((self.root / "o" / "Bank_PA.pgtx").exists())
+
+
+class DepthCliTests(Workspace):
+    def test_depth_options_apply_to_every_route_without_a_selection(self):
+        code, out, _ = run(main, self.src, "--scale-depth", "0.5", "--path", self.root / "o")
+        self.assertEqual(code, 0, out)
+        v = values(self.out("Example_PA"))
+        self.assertEqual(v[b"Modulations_F1 Cutoff_Macro 1_Amount"], b"0.625")
+        self.assertEqual(v[b"Modulations_F1 Cutoff_AT_Amount"], b"0.5625")
+
+    def test_selection_narrows_a_depth_change(self):
+        run(main, self.src, "--invert-depth", "--modulator", "AT", "--path", self.root / "o")
+        v = values(self.out("Example_PA"))
+        self.assertEqual(v[b"Modulations_F1 Cutoff_AT_Amount"], b"0.375")
+        self.assertEqual(v[b"Modulations_F1 Cutoff_Macro 1_Amount"], b"0.75")
+
+    def test_limits_shift_and_set(self):
+        run(main, self.src, "--min-depth", "-0.3", "--max-depth", "0.3", "--name-suffix", "_lim", "--path", self.root / "o")
+        v = values(self.out("Example_lim"))
+        self.assertEqual(v[b"Modulations_F1 Cutoff_Macro 1_Amount"], b"0.64999998")
+        run(main, self.src, "--shift-depth", "-0.5", "--target", "F1 Resonance", "--name-suffix", "_sh", "--path", self.root / "o")
+        self.assertEqual(values(self.out("Example_sh"))[b"Modulations_F1 Resonance_MW_Amount"], b"0.34999999")
+        run(main, self.src, "--set-depth", "1", "--modulator", "MW", "--name-suffix", "_set", "--path", self.root / "o")
+        self.assertEqual(values(self.out("Example_set"))[b"Modulations_F1 Resonance_MW_Amount"], b"1")
+
+    def test_invert_combines_with_scale(self):
+        run(main, self.src, "--scale-depth", "0.5", "--invert-depth", "--modulator", "Macro 1", "--path", self.root / "o")
+        self.assertEqual(values(self.out("Example_PA"))[b"Modulations_F1 Cutoff_Macro 1_Amount"], b"0.375")   # +0.5 * -0.5 = -0.25
+
+    def test_route_operations_carry_depth_to_the_moved_routes(self):
+        run(main, self.src, "--re-route", "--modulator", "MW", "--to-modulator", "Velo", "--scale-depth", "0.5", "--path", self.root / "o")
+        v = values(self.out("Example_PA"))
+        self.assertEqual(v[b"Modulations_F1 Resonance_Velo_Amount"], b"0.55000001")     # +0.2 -> +0.1
+        self.assertEqual(v[b"Modulations_F1 Cutoff_AT_Amount"], b"0.625")
+
+
+class ReadOnlyCliTests(Workspace):
+    def test_list_routes_and_list_targets(self):
+        code, out, _ = run(main, self.src, "--list-routes")
+        self.assertEqual(code, 0)
+        self.assertIn("AT: 1 knob(s): F1 Cutoff", out)
+        code, out, _ = run(main, self.src, "--list-targets")
+        self.assertEqual(out.strip().splitlines(), ["F1 Cutoff", "F1 Resonance"])
+        self.assertEqual(self.listing(), ["Example", "targets.txt"])
+
+    def test_targets_file_is_validated(self):
+        self.targets.write_text("good name\nbad_name\n")
+        code, _, err = run(main, self.src, "--re-route", "--target", "F1 Cutoff", "--to-target", "F2 Cutoff", "--targets-file", self.targets)
+        self.assertEqual(code, 2)
+        self.assertIn("invalid knob", err)
+        self.assertEqual(run(main, self.src, "--re-route", "--target", "F1 Cutoff", "--to-target", "F2 Cutoff",
+                             "--targets-file", self.root / "missing.txt")[0], 2)
 
 
 if __name__ == "__main__":

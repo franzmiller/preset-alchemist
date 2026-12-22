@@ -43,7 +43,7 @@ class PackageTests(unittest.TestCase):
         audio = b"RIFF\x00\xff\n 22 serialization::archive fake audio bytes"
         tail = assets([(b"Samples/A.wav", audio), (b"Samples/A.wav", audio)])
         raw = modded()[:-1] + tail
-        result = convert_package(package([("Pigments/User/User/Example", raw)]), rule=AT_RULE)
+        result = convert_package(package([("Pigments/User/User/Example", raw)]), operation=AT_RULE)
         self.assertEqual(len(result.converted), 1)
         with zipfile.ZipFile(io.BytesIO(result.data)) as output:
             self.assertIsNone(output.testzip())
@@ -55,7 +55,7 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(parsed.asset_count, 2)
             self.assertEqual(parsed.data[parsed.archive_end:], tail)
             self.assertIn(b"Modulations_Cutoff_AT_Amount", {f.key for f in parsed.fields})
-        self.assertIsNone(convert_package(result.data, rule=AT_RULE).data)
+        self.assertIsNone(convert_package(result.data, operation=AT_RULE).data)
 
     def test_bank_keeps_converted_presets_and_resources_only(self):
         members = [
@@ -70,7 +70,7 @@ class PackageTests(unittest.TestCase):
             ("Samples/example.wav", b"RIFF resource"),
             ("My Bank.png", assets([(b"My Bank.png", b"\x89PNG\r\nimage")])[1:]),
         ]
-        result = convert_package(package(members), rule=AT_RULE)
+        result = convert_package(package(members), operation=AT_RULE)
         self.assertEqual(len(result.converted), 3)  # a name already ending in _AT is not skipped
         self.assertEqual(len(result.skipped), 1)    # only NoRoutes
         with zipfile.ZipFile(io.BytesIO(result.data)) as output:
@@ -90,8 +90,8 @@ class PackageTests(unittest.TestCase):
             ("Pigments/User/Bank/Conflict", modded(b"Conflict", [(b"Modulations_Cutoff_AT_Amount", b"0.8")])),
         ])
         with self.assertRaises(RouteConflict):
-            convert_package(bank, rule=AT_RULE)
-        result = convert_package(bank, skip_conflicts=True, rule=AT_RULE)
+            convert_package(bank, operation=AT_RULE)
+        result = convert_package(bank, skip_conflicts=True, operation=AT_RULE)
         self.assertEqual(len(result.converted), 1)
         self.assertEqual(len(result.skipped), 1)
         with zipfile.ZipFile(io.BytesIO(result.data)) as output:
@@ -107,7 +107,7 @@ class PackageTests(unittest.TestCase):
         ]
         for data in cases:
             with self.subTest(data=data[:30]), self.assertRaises(PresetError):
-                convert_package(data, rule=AT_RULE)
+                convert_package(data, operation=AT_RULE)
 
     def test_asset_validation_and_empty_assets(self):
         raw = modded()[:-1]

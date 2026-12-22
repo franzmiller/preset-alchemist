@@ -22,8 +22,8 @@ class NativeBankTests(unittest.TestCase):
     def test_native_bank_conversion_and_resources(self):
         data = Path(BANK).read_bytes()
         with self.assertRaisesRegex(RouteConflict, "Beach Pad"):
-            convert_package(data, rule=AT_RULE)
-        result = convert_package(data, skip_conflicts=True, rule=AT_RULE)
+            convert_package(data, operation=AT_RULE)
+        result = convert_package(data, skip_conflicts=True, operation=AT_RULE)
         self.assertEqual(len(result.converted), 3)
         self.assertEqual(len(result.skipped), 1)
         with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(io.BytesIO(result.data)) as output:
