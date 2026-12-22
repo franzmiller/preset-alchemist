@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "preset-alchemist"
-version = "0.1.0"
+version = "0.1.1.dev0"
 description = "An unofficial preset toolkit for Arturia synths: edit modulation routes in Pigments 7 presets. Tested on Pigments 7 only. Not affiliated with Arturia."
 readme = "README.md"
 authors = [{ name = "Franz Miller" }]

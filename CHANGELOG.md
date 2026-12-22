@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+(nothing yet)
+
 ## 0.1.0 (2026-12-22)
 
 First release. **Tested on Arturia Pigments 7 only.**
