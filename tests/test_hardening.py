@@ -100,7 +100,7 @@ class MalformedInputTests(unittest.TestCase):
             self.assertEqual(member.external_attr, 0o600 << 16)
             self.assertEqual(member.extra, b"")
             self.assertEqual(member.date_time, (2026, 1, 2, 3, 4, 6))
-            self.assertEqual(member.compress_type, zipfile.ZIP_DEFLATED)
+            self.assertEqual(member.compress_type, zipfile.ZIP_STORED)
 
 
 if __name__ == "__main__":

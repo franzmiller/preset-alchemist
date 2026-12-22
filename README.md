@@ -58,8 +58,9 @@ flips polarity. Only the route's `Amount` is scaled (not the sidechain amount), 
 route at depth 0.0 stays at 0.0. With `--source` but no `--target`, routes stay where
 they are and only the scale is applied. The stored encoding was measured from
 controlled saves in Pigments (`stored = (depth + 1) / 2`, see
-`ARTURIA_FORMAT_NOTES.md`). **Scaling is experimental**: the arithmetic matches
-presets saved by hand, but scaled output has not yet been import-tested in Pigments.
+`ARTURIA_FORMAT_NOTES.md`). **Scaling is lightly tested**: the arithmetic matches
+presets saved by hand, and scaled presets (halved, polarity-flipped and zeroed) were
+import-checked in Pigments 7. Coverage is still small, so audition results.
 
 **Output names.** Plain Macro 1 -> AT keeps the `_AT` suffix. Every other rule uses
 the neutral tag `_PA`. Override with `--suffix`. If a name already ends with the tag,
@@ -110,7 +111,8 @@ that would collide cause the entire preset conversion to be rejected; values are
 not silently combined or overwritten.
 
 PGTX files are ZIP archives. The converter preserves the package hierarchy and
-rebuilds ZIP sizes/checksums, retaining compression methods and member metadata.
+rebuilds ZIP sizes/checksums. Entries are always written uncompressed (STORED), as
+Pigments itself does; Pigments refused to import a bank with compressed entries.
 Embedded audio asset archives are length-validated and preserved byte-for-byte,
 including repeated asset references. Auxiliary package resources are copied
 unchanged. Converted preset entry filenames gain the suffix to match the display names.

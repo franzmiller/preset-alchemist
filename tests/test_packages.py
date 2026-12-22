@@ -48,7 +48,7 @@ class PackageTests(unittest.TestCase):
             self.assertIsNone(output.testzip())
             self.assertEqual(output.comment, b"package comment")
             self.assertEqual(output.namelist(), ["Pigments/User/User/Example_AT"])
-            self.assertEqual(output.infolist()[0].compress_type, zipfile.ZIP_DEFLATED)
+            self.assertEqual(output.infolist()[0].compress_type, zipfile.ZIP_STORED)  # input was DEFLATED; Pigments needs STORED
             parsed = Preset.parse(output.read(output.infolist()[0]))
             self.assertEqual(parsed.name, b"Example_AT")
             self.assertEqual(parsed.asset_count, 2)

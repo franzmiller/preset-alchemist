@@ -84,7 +84,9 @@ def convert_package(data: bytes, *, skip_conflicts: bool = False, rule: Rule = D
                 # Fresh metadata only: drop extra fields and external attributes
                 # (e.g. symlink or setuid mode bits) from the source entry.
                 output_info = zipfile.ZipInfo(destination, date_time=info.date_time)
-                output_info.compress_type = info.compress_type
+                # Pigments exports uncompressed entries and rejects compressed ones on
+                # import, so always write STORED, whatever the input used.
+                output_info.compress_type = zipfile.ZIP_STORED
                 output_info.external_attr = 0o600 << 16
                 target.writestr(output_info, payload)
             if not found_presets:

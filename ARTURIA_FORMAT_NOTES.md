@@ -299,3 +299,11 @@ A route created in the Pigments UI starts at depth +0.25 (stored `0.625`) and is
 written with an explicit `Amount`. This is distinct from the file default of 0.0
 (stored `0.5`), which is the case where the `Amount` key is omitted.
 
+## PGTX package requirements (verified by import tests)
+
+Native `.pgtx` exports are ZIP archives whose entries are **STORED** (uncompressed).
+A package rewritten with DEFLATED entries but otherwise identical content failed to
+import in Pigments 7, while the same content stored uncompressed imported normally.
+Writing an explicit depth equal to the file default (`Amount` `0.5`) imports and
+displays as 0.0 normally.
+

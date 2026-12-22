@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="report conversions without writing")
     parser.add_argument("--source", help='modulation source whose routes to edit (default: "Macro 1")')
     parser.add_argument("--target", help='modulation source to move them to (default: "AT"; if --source is given without --target, routes stay and only --scale applies)')
-    parser.add_argument("--scale", type=float, help="multiply each route's depth (the -1..1 value shown in Pigments) by this factor; clamped to -1..1. Experimental: not yet import-tested in Pigments")
+    parser.add_argument("--scale", type=float, help="multiply each route's depth (the -1..1 value shown in Pigments) by this factor; clamped to -1..1. Lightly tested in Pigments 7; audition results")
     parser.add_argument("--suffix", help="name suffix for outputs (default: _AT for plain Macro 1 -> AT, otherwise _PA)")
     parser.add_argument("--inspect", action="store_true", help="read-only: list modulation sources and their destinations, then exit")
     parser.add_argument("--skip-conflicts", action="store_true", help="omit conflicting presets from PGTX banks instead of rejecting the whole bank")
