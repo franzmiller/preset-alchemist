@@ -16,7 +16,7 @@ from pathlib import Path
 import sys
 import zipfile
 
-from pigments_at import ASSET_PREFIX, PREFIX, Preset, PresetError, Reader, safe_member_name, sized, write_new
+from pigments_at import ASSET_PREFIX, DISCLAIMER, PREFIX, __version__, Preset, PresetError, Reader, safe_member_name, sized, write_new
 
 
 @dataclass(frozen=True)
@@ -122,7 +122,8 @@ def build_bank(paths: list[Path], bank: str) -> tuple[bytes, list[str]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog=DISCLAIMER)
+    parser.add_argument("--version", action="version", version=f"Preset Alchemist {__version__}\n{DISCLAIMER}")
     parser.add_argument("input", nargs="+", type=Path, help="raw preset files or folders (non-recursive)")
     parser.add_argument("--bank", required=True, help="new user bank name")
     parser.add_argument("--output", required=True, type=Path, help="new .pgtx bank file")

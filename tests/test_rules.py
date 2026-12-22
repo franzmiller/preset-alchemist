@@ -90,6 +90,14 @@ class RuleTests(unittest.TestCase):
             self.assertEqual(src.read_bytes(), before)
             self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["Example"])
 
+    def test_help_and_version_carry_the_disclaimer(self):
+        for flag in ("--help", "--version"):
+            out = io.StringIO()
+            with self.subTest(flag=flag), contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as ctx:
+                main([flag])
+            self.assertEqual(ctx.exception.code, 0)
+            self.assertIn("not affiliated with, endorsed by", out.getvalue().replace("\n", " "))
+
 
 if __name__ == "__main__":
     unittest.main()

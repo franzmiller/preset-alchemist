@@ -17,6 +17,15 @@ import zipfile
 import zlib
 
 
+__version__ = "0.1.0.dev0"
+DISCLAIMER = (
+    "Preset Alchemist is not affiliated with, endorsed by, or sponsored by Arturia SA. "
+    "Arturia and Pigments are trademarks of their respective owners. This software contains "
+    "no Arturia software or sound content and operates only on files you supply. "
+    "You remain bound by your Arturia license agreements. For personal use; "
+    "do not redistribute factory content."
+)
+
 PREFIX = b"22 serialization::archive 10 0 7 0 7 "
 PARAMETERS = re.compile(
     rb" 0 0 0 7 0 0 0 0 0 0 (\d{1,12}) 0 0 0 "
@@ -413,7 +422,8 @@ def write_new(target: Path, data: bytes) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog=DISCLAIMER)
+    parser.add_argument("--version", action="version", version=f"Preset Alchemist {__version__}\n{DISCLAIMER}")
     parser.add_argument("input", type=Path, help="PGTX preset/bank, raw preset, or folder (non-recursive)")
     parser.add_argument("--output", type=Path, help="output folder; defaults to the input folder")
     parser.add_argument("--dry-run", action="store_true", help="report conversions without writing")

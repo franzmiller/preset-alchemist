@@ -35,8 +35,9 @@ Folders are processed non-recursively. Without `--output`, new files are placed
 beside the originals. If an output already exists, select a different output
 folder rather than overwriting it.
 
-Import the resulting `.pgtx` through **Pigments' Import menu**. The single-preset
-import check has been confirmed by the user; the new bank outputs await testing.
+Import the resulting `.pgtx` through **Pigments' Import menu**. Single-preset and
+bank imports have been checked by hand in Pigments 7. Audition converted presets
+before relying on them.
 
 ### Any modulation source to any other
 
@@ -101,12 +102,11 @@ unchanged. Converted preset entry filenames gain `_AT` to match the display name
 
 ## Scope and current limitations
 
-- This is an initial implementation for **Pigments 7.0.1.6772** (including a
-  supplied factory preset saved as 7.0.0.65535). PGTX support follows the supplied
-  native export's `Pigments/User/<bank>/<preset>` structure, now verified against
-  a genuine four-preset bank. Serialized bank-image resources are also supported.
-  Older numeric tables without the aftertouch-curve parameter and older binary
-  table metadata are supported. Unknown serialized layouts are rejected.
+- This is an early implementation developed against **Pigments 7.0.1.6772**
+  (it also reads presets saved by 7.0.0.x). It supports the
+  `Pigments/User/<bank>/<preset>` package layout that Pigments exports, including
+  serialized bank-image resources, older numeric tables without the aftertouch-curve
+  parameter, and older binary table metadata. Unknown layouts are rejected.
 - The legacy raw-file workflow remains available, but outputs raw files, **not
   importable packages**. The CLI labels these outputs explicitly. Export presets
   or a bank from Pigments and pass the resulting PGTX to the converter instead.
@@ -115,7 +115,7 @@ unchanged. Converted preset entry filenames gain `_AT` to match the display name
 - This converts Macro 1 used as a **primary modulation source**. Numeric source
   selectors elsewhere, including Macro 1 used as the secondary sidechain of
   another route, are not decoded or remapped. Existing sidechains are preserved.
-- Enable MPE was not stored in the supplied on/off preset pair. Disable it manually
+- Enable MPE is not stored in presets (compared presets saved with it on and off). Disable it manually
   in Pigments to release the Macro 1 knob. Moving its routes leaves that knob
   available for new assignments, rather than retaining its old destinations.
 - AT and MPE Slide can have different response curves and semantics. The tool
@@ -130,7 +130,7 @@ unchanged. Converted preset entry filenames gain `_AT` to match the display name
 
 `factory_bank.py` creates a PGTX user bank directly from raw library presets,
 replacing repetitive Save As and export operations. It changes the bank name and
-factory/user flag verified against the supplied native Save As examples. Preset
+factory/user flag, as verified against presets saved natively with Save As. Preset
 names, authors, modulation assignments, sound parameters, binary data, and original
 provenance metadata are retained. Legacy type/style metadata is also supported.
 
@@ -149,13 +149,13 @@ No Pigments application or UI automation is needed to construct the bank.
 presets without an asset archive it adds an empty exported asset collection. It
 relies on the referenced factory resources already being installed on the importing
 computer; it does not locate or bundle missing samples/wavetables. Existing embedded
-assets, if supplied, are preserved. This is intended for copying your installed
+assets, if present, are preserved. This is intended for copying your installed
 factory library, not making a portable sound pack for a different installation.
 
-`converted/Factory_Copy_Check.pgtx` is the first small test: four unmodified-sound
-user copies in a new **Factory Copy Check** bank. Import and compare them with
-their factory originals, checking for missing resources and matching sound. AT
-conversion is deliberately a separate step, so any copy/import issue is isolated.
+Suggested first test: build a small bank from a handful of presets, import it, and
+compare each copy with its factory original, checking for missing resources and
+matching sound. AT conversion is deliberately a separate step, so any copy/import
+issue is isolated.
 
 ## Development
 
@@ -174,98 +174,34 @@ An optional integration test accepts a local collection through the
 PIGMENTS_TEST_PRESETS="/path/to/Pigments 7.0" python -m unittest discover -s tests -v
 ```
 
-`PIGMENTS_TEST_EXPORT` optionally points to the supplied native `Welcome_AT.pgtx`
-export. That test restores its known original Macro 1 route in memory, runs the
-package converter, and checks that the output matches the native export exactly
-apart from a distinctive test preset name. It also verifies preservation of all
-eight embedded audio assets.
+`PIGMENTS_TEST_EXPORT` optionally points to a native single-preset PGTX export of
+a preset whose Macro 1 route you moved to AT by hand in Pigments. That test restores
+the original route in memory, runs the package converter, and checks that the output
+matches the native export exactly apart from the preset name, and that embedded
+audio assets are preserved.
 
-`PIGMENTS_TEST_BANK` optionally points to the genuine four-preset test bank. It
-checks preservation of the converted presets and assets, rejection/omission of
-Beach Pad's conflict, and user-copy metadata against native Save As results.
+`PIGMENTS_TEST_BANK` optionally points to a native multi-preset test bank. It checks
+preservation of converted presets and assets, handling of a preset with an existing
+AT conflict, and user-copy metadata against native Save As results. These files are
+your own Arturia exports and must not be committed or shared.
 
-### Validation so far
+### Validation
 
-- All **24 tests** pass with the supplied raw collection and native single-preset
-  and bank PGTX exports enabled. This includes multi-preset banks, factory-copy
-  metadata, legacy style lists, conflict
-  rejection/omission, ZIP round trips, malformed packages, asset preservation,
-  and CLI output protection.
-- `converted/Welcome_PGTX_Check_AT.pgtx` is a controlled import-check artifact
-  derived from the native export, with a unique display name. Its preset payload
-  matches the native export exactly except for that name. The user confirmed
-  successful import in Pigments.
-- The genuine bank produced Acidelic_AT (9 routes), Bubble Dust_AT (5 new + 3
-  existing AT routes), and Glassy Sky_AT (5 new + 2 existing). Beach Pad was
-  explicitly omitted because of its existing AT conflict. All numeric fields,
-  metadata, and embedded assets were verified; bank import/playback is pending.
-- The additional native Vrillable export converted in memory, retaining its
-  serialized Factory.png bank artwork byte-for-byte.
-- Factory-copy automation passed file-level checks for all 150 raw presets,
-  including five with legacy type/style metadata. Feeding that generated bank
-  into the AT converter yielded 138 converted presets and 12 expected omissions.
-- All four supplied raw presets parsed successfully.
-- Converting the supplied `Welcome` matches all 17 modulation parameters in the
-  manually edited `Welcome_AT`. All other numeric parameters and the binary table
-  remain identical to the original.
-- The bank builder's generated user copies still need import/playback confirmation.
-  This is not yet a broadly version-tested release.
+- **Automated tests** (synthetic fixtures only) cover parsing, the conversion rules,
+  conflicts, ZIP round trips, malformed and hostile input, resource limits and CLI
+  output protection. They run in CI on Linux and Windows.
+- **Integration tests** (optional, using your own exports) check that conversion
+  changes only the route keys, activation flags, sidechain fields and the preset
+  name. Every other numeric parameter, the binary tables and embedded assets stay
+  byte-identical, and the output matches a route move made by hand in Pigments.
+- **Batch runs** over a large personal library of factory presets parsed with no
+  unsupported layouts, older formats included. About nine in ten presets converted.
+  The rest were omitted because they had no Macro 1 routes or already had an AT route
+  on the same destination.
+- **Manual import checks** of converted single presets and banks in Pigments 7.
 
-### Pigments 7.0 collection check
-
-All 150 supplied collection presets parsed. In-memory conversion checks passed
-for 138 presets; eight had no Macro 1 routes and were skipped. Four were rejected
-because an AT route already existed for the same destination: `Beach Pad`,
-`Etherya`, `Reverse Gravity`, and `Tails`.
-
-The successful cases included 95 multi-route presets, 27 with existing AT routes,
-and six with transferred sidechain fields. Every resulting numeric field was
-checked against the expected rename-only conversion, with metadata and binary
-tables unchanged. All seven tests (six synthetic plus the collection test) passed.
-
-Eight representative outputs were also written and re-read:
-
-| Preset | Macro 1 routes moved | Existing AT routes retained | Output AT routes |
-| --- | ---: | ---: | ---: |
-| Acidelic | 9 | 0 | 9 |
-| Gated Choir | 8 | 0 | 8 |
-| Bubble Dust | 5 | 3 | 8 |
-| Glassy Sky | 5 | 2 | 7 |
-| Lost in The Dark Woods | 4 | 0 | 4 |
-| Take Me to Mars | 2 | 1 | 3 |
-| Mission Mars | 4 | 5 | 9 |
-| Tempest | 6 | 1 | 7 |
-
-The four conflict cases produced no files when tested through the CLI. A no-Macro-1
-preset (`Silver Leaf`, with two existing AT routes) was also correctly skipped.
-SHA-256 comparisons confirmed all 150 input files remained unchanged.
-These checks validate stored data, not audible behavior in Pigments.
-
-### Full factory-bank batch
-
-The user confirmed the earlier converted bank and factory-copy workflow in
-Pigments. A subsequent batch processed all 1,803 source presets from 11 supplied
-bank folders, producing 1,633 converted presets in 11 PGTX banks under
-`converted/Factory_AT_Banks/`. Each user bank is named `<original bank> AT`.
-
-| Source bank | Converted | AT conflicts omitted | No Macro 1 routes omitted |
-| --- | ---: | ---: | ---: |
-| Factory | 578 | 21 | 19 |
-| M.Houle's Signature | 16 | 0 | 0 |
-| Percussive Drive | 61 | 0 | 3 |
-| Pigments 2.0 | 254 | 11 | 18 |
-| Pigments 3.0 | 176 | 14 | 10 |
-| Pigments 3.5 | 129 | 2 | 19 |
-| Pigments 4.0 | 101 | 5 | 14 |
-| Pigments 5.0 | 89 | 2 | 9 |
-| Pigments 6.0 | 90 | 7 | 3 |
-| Pigments 7.0 | 138 | 4 | 8 |
-| Vintouch Vol 1 | 1 | 1 | 0 |
-
-Every output's numeric fields, activation flags, sidechains, binary table, user-bank
-metadata, and ZIP integrity were checked. Source hashes were unchanged. There were
-no unsupported-format omissions after adding the legacy layout support. These new
-banks still require auditioning in Pigments, particularly the older-format presets.
+These checks validate stored data, not audible behavior. Audition converted presets
+before use, particularly presets saved by older Pigments versions.
 
 ## License
 
