@@ -1,0 +1,7 @@
+# The classic conversion as a recipe: Macro 1 (MPE slide) routes become aftertouch.
+name = "Macro 1 to aftertouch"
+
+[[step]]
+op = "move"
+source = "Macro 1"
+target = "AT"

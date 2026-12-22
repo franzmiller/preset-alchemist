@@ -1,0 +1,15 @@
+# Move Macro 1 routes to aftertouch at 60% depth (aftertouch is often more sensitive
+# than slide), and halve mod-wheel depth everywhere. Steps run in order.
+name = "Soft aftertouch"
+suffix = "_soft"
+
+[[step]]
+op = "move"
+source = "Macro 1"
+target = "AT"
+factor = 0.6        # scales only the routes that were moved
+
+[[step]]
+op = "scale"
+source = "MW"
+factor = 0.5        # edits every MW route in place

@@ -125,8 +125,27 @@ class Preset:
         asset_count = validate_assets(data, reader.pos)
         return cls(data, name, name_end, fields, binary_start, reader.pos, asset_count)
 
-    def convert(self, rule: Rule = DEFAULT_RULE) -> tuple[bytes | None, list[str]]:
-        suffix = rule.name_suffix.encode()
+    def convert(self, rule: "Rule | Recipe" = DEFAULT_RULE) -> tuple[bytes | None, list[str]]:
+        """Apply one rule, or every step of a recipe, and tag the preset name once."""
+        if not hasattr(rule, "steps"):
+            return self._apply(rule, rule.name_suffix.encode())
+        current, destinations = self, []
+        for step in rule.steps:
+            result, info = current._apply(step, None)
+            if result is not None:
+                current = Preset.parse(result)
+                destinations += [d for d in info if d not in destinations]
+        if current is self:
+            return None, ["no matching routes"]
+        name = tagged_name(self.name, rule.name_suffix.encode())
+        result = current.data[:len(PREFIX)] + sized(name) + current.data[current.name_end:]
+        check = Preset.parse(result)
+        if check.data[check.binary_start:] != self.data[self.binary_start:]:
+            raise PresetError("Binary payload preservation check failed")
+        return result, destinations
+
+    def _apply(self, rule: Rule, suffix: bytes | None) -> tuple[bytes | None, list[str]]:
+        """One rule. `suffix` tags the name; None leaves it for the caller (recipes)."""
         in_place = rule.source == rule.target
         route, existing = rule.route(rule.source), rule.route(rule.target)
         src_tag = b"_" + rule.source.encode() + b"_"
@@ -164,7 +183,8 @@ class Preset:
             return None, [f"no {rule.source} routes"]
         if not edits:
             return None, [f"{rule.source} routes unchanged by this rule"]
-        edits.append((len(PREFIX), self.name_end, sized(tagged_name(self.name, suffix))))
+        if suffix is not None:
+            edits.append((len(PREFIX), self.name_end, sized(tagged_name(self.name, suffix))))
         result = self.data
         for start, end, replacement in sorted(edits, reverse=True):
             result = result[:start] + replacement + result[end:]

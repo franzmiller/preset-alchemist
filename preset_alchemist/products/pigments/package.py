@@ -22,7 +22,7 @@ class PackageResult:
     skipped: list[tuple[str, str]]
 
 
-def convert_package(data: bytes, *, skip_conflicts: bool = False, rule: Rule = DEFAULT_RULE) -> PackageResult:
+def convert_package(data: bytes, *, skip_conflicts: bool = False, rule: "Rule | Recipe" = DEFAULT_RULE) -> PackageResult:
     """Convert each preset in a PGTX ZIP, retaining its embedded resources.
 
     Output contains converted presets only. Unchanged presets are omitted to avoid

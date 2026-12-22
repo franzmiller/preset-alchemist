@@ -6,6 +6,7 @@ Default: Macro 1 (MPE slide) -> AT (aftertouch). Use --source/--target for other
 from __future__ import annotations
 
 import argparse
+import dataclasses
 from pathlib import Path
 import sys
 import zlib
@@ -15,6 +16,7 @@ from .core.package import write_new
 from .errors import PresetError
 from .products.pigments.package import convert_package, inspect_routes
 from .products.pigments.preset import Preset
+from .products.pigments.recipe import Recipe
 from .products.pigments.rules import Rule, tagged_name
 
 MAX_INPUT_BYTES = 2 << 30        # whole input file
@@ -34,20 +36,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source", help='modulation source whose routes to edit (default: "Macro 1")')
     parser.add_argument("--target", help='modulation source to move them to (default: "AT"; if --source is given without --target, routes stay and only --scale applies)')
     parser.add_argument("--scale", type=float, help="multiply each route's depth (the -1..1 value shown in Pigments) by this factor; clamped to -1..1. Lightly tested in Pigments 7; audition results")
+    parser.add_argument("--recipe", type=Path, help="TOML recipe file: several move/scale steps applied in order (cannot be combined with --source/--target/--scale)")
     parser.add_argument("--suffix", help="name suffix for outputs (default: _AT for plain Macro 1 -> AT, otherwise _PA)")
     parser.add_argument("--inspect", action="store_true", help="read-only: list modulation sources and their destinations, then exit")
     parser.add_argument("--skip-conflicts", action="store_true", help="omit conflicting presets from PGTX banks instead of rejecting the whole bank")
     args = parser.parse_args(argv)
     try:
-        source, target = args.source, args.target
-        if source is None and target is None:
-            source, target = "Macro 1", "AT"
-        elif target is None:
-            target = source  # in place; Rule requires --scale
-        elif source is None:
-            source = "Macro 1"
-        rule = Rule(source, target, args.suffix, args.scale)
-    except PresetError as exc:
+        if args.recipe is not None:
+            if any(v is not None for v in (args.source, args.target, args.scale)):
+                parser.error("--recipe cannot be combined with --source, --target or --scale")
+            rule = Recipe.from_file(args.recipe)
+            if args.suffix is not None:
+                rule = dataclasses.replace(rule, suffix=args.suffix)
+        else:
+            source, target = args.source, args.target
+            if source is None and target is None:
+                source, target = "Macro 1", "AT"
+            elif target is None:
+                target = source  # in place; Rule requires --scale
+            elif source is None:
+                source = "Macro 1"
+            rule = Rule(source, target, args.suffix, args.scale)
+    except (ValueError, OSError) as exc:  # PresetError, RecipeError, missing file
         parser.error(str(exc))
     if not args.input.exists():
         parser.error("input does not exist")

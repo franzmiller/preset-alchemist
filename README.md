@@ -9,7 +9,7 @@ included or distributed.
 
 ## Pigments AT converter
 
-A dependency-free Python 3.10+ command-line tool that moves **Macro 1/MPE
+A dependency-free Python 3.11+ command-line tool that moves **Macro 1/MPE
 modulation routes to AT** in Arturia Pigments 7 **PGTX presets and preset banks**.
 
 Each converted single-preset PGTX produces **one new PGTX**, with `_AT` appended
@@ -77,6 +77,43 @@ change the same stored keys but are untested, so audition results before use.
 To see what a preset or bank contains before choosing a rule, run
 `python pigments_at.py "My Bank.pgtx" --inspect`. It is read-only: it lists each
 modulation source and the destinations it routes to, and writes nothing.
+
+### Recipes
+
+A recipe is a small TOML file that chains several edits and applies them to every
+preset in one run:
+
+```toml
+name = "Soft aftertouch"     # optional
+suffix = "_soft"             # optional; default _PA
+
+[[step]]
+op = "move"                  # move routes from one source to another
+source = "Macro 1"
+target = "AT"
+factor = 0.6                 # optional: scale only the routes that were moved
+
+[[step]]
+op = "scale"                 # edit every route of a source in place
+source = "MW"
+factor = 0.5
+```
+
+```sh
+python pigments_at.py "My Bank.pgtx" --recipe recipes/soft-aftertouch.toml --dry-run
+python pigments_at.py "My Bank.pgtx" --recipe recipes/soft-aftertouch.toml --output out
+```
+
+- Steps run in order, each on the output of the one before. A step with nothing to
+  do is skipped, and a preset is written only if some step changed it.
+- A conflict in any step rejects the preset (or omits it with `--skip-conflicts`),
+  exactly as for a single rule.
+- `factor` on a `move` step scales only the routes it moves. A `scale` step scales
+  every route of that source, including ones that arrived from an earlier step.
+- Unknown keys, unknown sources, bad numbers and oversized files are rejected rather
+  than ignored. `--suffix` overrides the recipe's suffix. `--recipe` cannot be
+  combined with `--source`, `--target` or `--scale`.
+- Examples are in `recipes/`. Recipes are plain data: they cannot run code.
 
 ### Banks and conflicts
 

@@ -10,3 +10,7 @@ class PresetError(ValueError):
 
 class RouteConflict(PresetError):
     pass
+
+
+class RecipeError(PresetError):
+    """A recipe file is malformed or unsafe."""
