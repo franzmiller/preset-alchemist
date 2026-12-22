@@ -10,7 +10,7 @@ import re
 
 from ...core.boost import Reader, sized
 from ...errors import PresetError, RouteConflict
-from .rules import DEFAULT_RULE, Rule, ROUTE_FIELDS, format_value, scale_amount, tagged_name
+from .rules import DEFAULT_RULE, Retarget, Rule, ROUTE_FIELDS, format_value, scale_amount, tagged_name
 
 PREFIX = b"22 serialization::archive 10 0 7 0 7 "
 PARAMETERS = re.compile(
@@ -126,16 +126,20 @@ class Preset:
         asset_count = validate_assets(data, reader.pos)
         return cls(data, name, name_end, fields, binary_start, reader.pos, asset_count)
 
-    def convert(self, rule: "Rule | Recipe" = DEFAULT_RULE) -> tuple[bytes | None, list[str]]:
-        """Apply one rule, or every step of a recipe, and tag the preset name once."""
+    def convert(self, rule: "Rule | Retarget | Recipe" = DEFAULT_RULE,
+                destinations: "frozenset[str] | None" = None) -> tuple[bytes | None, list[str]]:
+        """Apply one rule, or every step of a recipe, and tag the preset name once.
+
+        `destinations` is the allow-list of destination names that retarget steps may write.
+        """
         if not hasattr(rule, "steps"):
-            return self._apply(rule, rule.name_suffix.encode())
-        current, destinations = self, []
+            return self._run(rule, rule.name_suffix.encode(), destinations)
+        current, reported = self, []
         for step in rule.steps:
-            result, info = current._apply(step, None)
+            result, info = current._run(step, None, destinations)
             if result is not None:
                 current = Preset.parse(result)
-                destinations += [d for d in info if d not in destinations]
+                reported += [d for d in info if d not in reported]
         if current is self:
             return None, ["no matching routes"]
         name = tagged_name(self.name, rule.name_suffix.encode())
@@ -143,7 +147,48 @@ class Preset:
         check = Preset.parse(result)
         if check.data[check.binary_start:] != self.data[self.binary_start:]:
             raise PresetError("Binary payload preservation check failed")
-        return result, destinations
+        return result, reported
+
+    def _run(self, step, suffix: bytes | None, allowed) -> tuple[bytes | None, list[str]]:
+        if isinstance(step, Retarget):
+            return self._retarget(step, suffix, allowed)
+        return self._apply(step, suffix)
+
+    def _retarget(self, step: Retarget, suffix: bytes | None, allowed) -> tuple[bytes | None, list[str]]:
+        if allowed is None:
+            raise PresetError("Retargeting needs an allow-list of destination names (see --destinations)")
+        if step.new not in allowed:
+            raise PresetError(f"Destination {step.new!r} is not in the allow-list")
+        old_prefix = b"Modulations_" + step.old.encode() + b"_"
+        new_prefix = b"Modulations_" + step.new.encode() + b"_"
+        keys = {field.key for field in self.fields}
+        edits, moved = [], []
+        for field in self.fields:
+            if not field.key.startswith(old_prefix):
+                continue
+            rest = field.key[len(old_prefix):]
+            match = re.fullmatch(rb"([^_]+)_" + ROUTE_FIELDS, rest)
+            if match is None:
+                raise PresetError(f"Unsupported route property for destination {step.old}")
+            source = match[1].decode("utf-8", "replace")
+            if step.source is not None and source != step.source:
+                continue
+            if new_prefix + rest in keys:
+                raise RouteConflict(f"{source} already routes to {step.new}")
+            edits.append((field.start, field.key_end, sized(new_prefix + rest)))
+            if source not in moved:
+                moved.append(source)
+        if not edits:
+            return None, [f"no routes to {step.old}"]
+        if suffix is not None:
+            edits.append((len(PREFIX), self.name_end, sized(tagged_name(self.name, suffix))))
+        result = self.data
+        for start, end, replacement in sorted(edits, reverse=True):
+            result = result[:start] + replacement + result[end:]
+        check = Preset.parse(result)
+        if check.data[check.binary_start:] != self.data[self.binary_start:]:
+            raise PresetError("Binary payload preservation check failed")
+        return result, [f"{step.old} -> {step.new}"]
 
     def _apply(self, rule: Rule, suffix: bytes | None) -> tuple[bytes | None, list[str]]:
         """One rule. `suffix` tags the name; None leaves it for the caller (recipes)."""

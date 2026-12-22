@@ -52,6 +52,41 @@ class Rule:
 
 DEFAULT_RULE = Rule()
 
+# Destination names (parameter names) seen in Pigments 7 routes: no underscores.
+DESTINATION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 /.+&()-]{0,63}")
+
+
+def check_destination(name: str) -> str:
+    if not DESTINATION_NAME.fullmatch(name):
+        raise PresetError(f"Invalid destination name: {name!r}")
+    return name
+
+
+@dataclass(frozen=True)
+class Retarget:
+    """Point routes at a different destination parameter, keeping source and values.
+
+    With `source` set, only that source's routes move; otherwise every route to `old`.
+    """
+    old: str
+    new: str
+    source: str | None = None
+    suffix: str | None = None
+
+    def __post_init__(self):
+        check_destination(self.old)
+        check_destination(self.new)
+        if self.old == self.new:
+            raise PresetError("Old and new destination must differ")
+        if self.source is not None and not KNOWN_SOURCE.fullmatch(self.source):
+            raise PresetError(f"Unknown modulation source: {self.source!r}")
+        if self.suffix is not None and not re.fullmatch(r"[A-Za-z0-9_ -]+", self.suffix):
+            raise PresetError("Suffix may only contain letters, digits, space, '_' and '-'")
+
+    @property
+    def name_suffix(self) -> str:
+        return self.suffix if self.suffix is not None else "_PA"
+
 
 def tagged_name(name: bytes, suffix: bytes) -> bytes:
     """Append `suffix`; if the name already ends with it (and an optional number), bump the number."""

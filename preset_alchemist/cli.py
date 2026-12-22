@@ -17,8 +17,9 @@ from .core.package import write_new
 from .errors import PresetError
 from .products.pigments.package import convert_package, inspect_routes
 from .products.pigments.preset import Preset
+from .products.pigments.destinations import list_destinations, load_destinations
 from .products.pigments.recipe import Recipe
-from .products.pigments.rules import Rule, tagged_name
+from .products.pigments.rules import Retarget, Rule, tagged_name
 
 MAX_INPUT_BYTES = 2 << 30        # whole input file
 
@@ -37,13 +38,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source", help='modulation source whose routes to edit (default: "Macro 1")')
     parser.add_argument("--target", help='modulation source to move them to (default: "AT"; if --source is given without --target, routes stay and only --scale applies)')
     parser.add_argument("--scale", type=float, help="multiply each route's depth (the -1..1 value shown in Pigments) by this factor; clamped to -1..1. Lightly tested in Pigments 7; audition results")
-    parser.add_argument("--recipe", type=Path, help="TOML recipe file: several move/scale steps applied in order (cannot be combined with --source/--target/--scale)")
+    parser.add_argument("--retarget", nargs=2, metavar=("FROM", "TO"), help='point routes at a different destination parameter, e.g. --retarget "F1 Cutoff" "F2 Cutoff". With --source, only that source\'s routes move. Needs --destinations')
+    parser.add_argument("--destinations", type=Path, help="allow-list file of destination names that retargeting may write (create one with --list-destinations)")
+    parser.add_argument("--list-destinations", action="store_true", help="read-only: print every destination name that has a route, one per line (save the output as an allow-list)")
+    parser.add_argument("--recipe", type=Path, help="TOML recipe file: several move/scale/retarget steps applied in order (cannot be combined with --source/--target/--scale/--retarget)")
     parser.add_argument("--suffix", help="name suffix for outputs (default: _AT for plain Macro 1 -> AT, otherwise _PA)")
     parser.add_argument("--inspect", action="store_true", help="read-only: list modulation sources and their destinations, then exit")
     parser.add_argument("--skip-conflicts", action="store_true", help="omit conflicting presets from PGTX banks instead of rejecting the whole bank")
     args = parser.parse_args(argv)
     try:
-        if args.recipe is not None:
+        if args.retarget is not None:
+            if args.recipe is not None or args.target is not None or args.scale is not None:
+                parser.error("--retarget cannot be combined with --recipe, --target or --scale")
+            rule = Retarget(args.retarget[0], args.retarget[1], args.source, args.suffix)
+        elif args.recipe is not None:
             if any(v is not None for v in (args.source, args.target, args.scale)):
                 parser.error("--recipe cannot be combined with --source, --target or --scale")
             rule = Recipe.from_file(args.recipe)
@@ -58,11 +66,29 @@ def main(argv: list[str] | None = None) -> int:
             elif source is None:
                 source = "Macro 1"
             rule = Rule(source, target, args.suffix, args.scale)
+        allowed = load_destinations(args.destinations) if args.destinations is not None else None
     except (ValueError, OSError) as exc:  # PresetError, RecipeError, missing file
         parser.error(str(exc))
+    if allowed is None and (isinstance(rule, Retarget) or getattr(rule, "needs_destinations", False)) \
+            and not (args.inspect or args.list_destinations):
+        parser.error("retargeting needs --destinations FILE (create one with --list-destinations)")
     if not args.input.exists():
         parser.error("input does not exist")
     paths = sorted(p for p in args.input.iterdir() if p.is_file()) if args.input.is_dir() else [args.input]
+    if args.list_destinations:
+        failures, names = 0, set()
+        for path in paths:
+            try:
+                if path.stat().st_size > MAX_INPUT_BYTES:
+                    raise PresetError("Input file is too large")
+                data = path.read_bytes()
+                if path.suffix.lower() == ".pgtx" or data.startswith((b"PK\x03\x04", b"22 serialization::archive")):
+                    names |= list_destinations(data)
+            except (OSError, ValueError, zlib.error) as exc:
+                failures += 1
+                print(f"ERROR {path.name}: {exc}", file=sys.stderr)
+        print("\n".join(sorted(names)))
+        return 1 if failures else 0
     if args.inspect:
         failures = 0
         for path in paths:
@@ -95,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise PresetError("Input file is too large")
             data = path.read_bytes()
             if is_package:
-                package = convert_package(data, skip_conflicts=args.skip_conflicts, rule=rule)
+                package = convert_package(data, skip_conflicts=args.skip_conflicts, rule=rule, destinations=allowed)
                 for member, reason in package.skipped:
                     print(f"SKIP {path.name} / {member}: {reason}")
                 result = package.data
@@ -107,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
                 summary = f"{len(package.converted)} preset(s) in PGTX package"
             else:
                 preset = Preset.parse(data)
-                result, routes = preset.convert(rule)
+                result, routes = preset.convert(rule, allowed)
                 if result is None:
                     print(f"SKIP {path.name}: {routes[0]}")
                     continue

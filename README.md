@@ -78,6 +78,34 @@ To see what a preset or bank contains before choosing a rule, run
 `python pigments_at.py "My Bank.pgtx" --inspect`. It is read-only: it lists each
 modulation source and the destinations it routes to, and writes nothing.
 
+### Retargeting destinations
+
+`--retarget FROM TO` points routes at a different parameter, keeping each route's
+source, depth, sidechain and on/off state:
+
+```sh
+python pigments_at.py "My Bank.pgtx" --list-destinations > destinations.txt
+python pigments_at.py "My Bank.pgtx" --retarget "F2 Cutoff" "F1 Cutoff" --destinations destinations.txt
+python pigments_at.py "My Bank.pgtx" --retarget "F2 Cutoff" "F1 Cutoff" --source "LFO 1" --destinations destinations.txt
+```
+
+A typo in a destination name would write a route Pigments silently ignores, so the new
+destination must appear in an **allow-list** that you build from your own presets.
+`--list-destinations` (read-only) prints every destination that has a route in the
+inputs you give it, one per line. Run it over your own banks, save the output, and
+edit it if you like (blank lines and `#` comments are ignored). The tool never ships
+such a list, since it would be derived from Arturia's factory content.
+
+- With `--source`, only that source's routes move. Without it, every route to the old
+  destination moves.
+- If the same source already routes to the new destination, that is a conflict
+  (rejected, or omitted with `--skip-conflicts`). Other sources are fine.
+- Destinations differ in range and meaning. A depth that sounds right on one
+  parameter may not on another, so audition results. Retargeting is not yet
+  import-tested in Pigments.
+- Recipes can retarget too (`op = "retarget"`, with `from`, `to` and optional
+  `source`); run them with `--destinations`.
+
 ### Recipes
 
 A recipe is a small TOML file that chains several edits and applies them to every

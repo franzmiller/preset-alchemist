@@ -16,6 +16,12 @@
     source = "MW"
     factor = 0.5
 
+    [[step]]
+    op = "retarget"              # point routes at another parameter (needs --destinations)
+    from = "F1 Cutoff"
+    to = "F2 Cutoff"
+    source = "LFO 1"             # optional: only this source's routes
+
 Steps run in order, each on the output of the previous one. A step with nothing to
 do is skipped; a preset is written only if some step changed it.
 """
@@ -27,18 +33,22 @@ from pathlib import Path
 import tomllib
 
 from ...errors import RecipeError
-from .rules import Rule
+from .rules import Retarget, Rule
 
 MAX_RECIPE_BYTES = 64 * 1024
 MAX_STEPS = 100
 _TOP_KEYS = {"name", "suffix", "step"}
-_STEP_KEYS = {"move": {"op", "source", "target", "factor"}, "scale": {"op", "source", "factor"}}
-_REQUIRED = {"move": {"source", "target"}, "scale": {"source", "factor"}}
+_STEP_KEYS = {
+    "move": {"op", "source", "target", "factor"},
+    "scale": {"op", "source", "factor"},
+    "retarget": {"op", "from", "to", "source"},
+}
+_REQUIRED = {"move": {"source", "target"}, "scale": {"source", "factor"}, "retarget": {"from", "to"}}
 
 
 @dataclass(frozen=True)
 class Recipe:
-    steps: tuple[Rule, ...]
+    steps: tuple[Rule | Retarget, ...]
     suffix: str | None = None
     name: str = ""
 
@@ -58,8 +68,12 @@ class Recipe:
             return self.suffix
         return self.steps[0].name_suffix if len(self.steps) == 1 else "_PA"
 
+    @property
+    def needs_destinations(self) -> bool:
+        return any(isinstance(step, Retarget) for step in self.steps)
+
     @classmethod
-    def from_rule(cls, rule: Rule) -> Recipe:
+    def from_rule(cls, rule: Rule | Retarget) -> Recipe:
         return cls((rule,), rule.suffix)
 
     @classmethod
@@ -91,14 +105,16 @@ class Recipe:
             missing = _REQUIRED[op] - set(step)
             if missing:
                 raise RecipeError(f"{where}: missing {', '.join(sorted(missing))}")
-            for key in ("source", "target"):
+            for key in ("source", "target", "from", "to"):
                 if key in step and not isinstance(step[key], str):
                     raise RecipeError(f"{where}: {key} must be a string")
             factor = step.get("factor")
             if factor is not None and (isinstance(factor, bool) or not isinstance(factor, (int, float))):
                 raise RecipeError(f"{where}: factor must be a number")
             try:
-                if op == "move":
+                if op == "retarget":
+                    steps.append(Retarget(step["from"], step["to"], step.get("source")))
+                elif op == "move":
                     steps.append(Rule(step["source"], step["target"], None, None if factor is None else float(factor)))
                 else:
                     steps.append(Rule(step["source"], step["source"], None, float(factor)))
