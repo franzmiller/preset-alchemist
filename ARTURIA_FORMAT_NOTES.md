@@ -266,3 +266,32 @@ Consequence for edits: scaling a depth by a factor `k` is `0.5 + k * (stored - 0
 clamped to `[0, 1]`, never `k * stored`. Unmeasured: other destinations with
 non-bipolar ranges, and the remaining modulator indices.
 
+## Modulation source names (Pigments 7, verified by controlled saves)
+
+One preset per source, each routed to `F1 Cutoff` at the same depth. The stored key
+uses these names, which differ from some UI labels:
+
+| UI label (as saved) | Key name in the file |
+| --- | --- |
+| Velocity | `Velo` |
+| Aftertouch | `AT` |
+| Mod wheel | `MW` |
+| Keyboard | `KBD` |
+| Expression | `EXP` |
+| Amp envelope | `Env VCA` |
+| Env 2, Env 3 | `Env 2`, `Env 3` |
+| LFO 1 to 3 | `LFO 1` to `LFO 3` |
+| Function 1 to 3 | `Func 1` to `Func 3` |
+| Random 1, 2, 3 | `Turing`, `S&H`, `Binary` |
+| Combinate 1 to 3 | `Comb 1` to `Comb 3` |
+| Macro 1 | `Macro 1` |
+
+`EXP` is stored like any other source (same `Amount` encoding). A preset with an `EXP`
+route saved with Enable MPE off and on differs only in its name: numeric fields and
+binary tables are identical, so the MPE setting is not part of the preset. This says
+nothing about which MIDI message `EXP` follows.
+
+These files record sources only in the route key. The numeric `SideChain` selector
+(index / 30) appears only when a source is used as a sidechain, so its full table
+still needs sidechain examples.
+
