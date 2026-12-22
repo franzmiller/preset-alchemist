@@ -163,6 +163,9 @@ conversion is deliberately a separate step, so any copy/import issue is isolated
 python -m unittest discover -s tests -v
 ```
 
+Run tests from the repository root (they import the modules from the current
+directory, so `python -I` will not find them). CI runs them on Linux and Windows.
+
 Tests use synthetic archives. Arturia factory presets are not bundled.
 An optional integration test accepts a local collection through the
 `PIGMENTS_TEST_PRESETS` environment variable. For example, on Linux/macOS:

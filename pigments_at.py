@@ -7,7 +7,6 @@ Default: Macro 1 (MPE slide) -> AT (aftertouch). Use --source/--target for other
 from __future__ import annotations
 
 import argparse
-import copy
 from dataclasses import dataclass
 import io
 import math
@@ -15,11 +14,12 @@ from pathlib import Path, PurePosixPath
 import re
 import sys
 import zipfile
+import zlib
 
 
 PREFIX = b"22 serialization::archive 10 0 7 0 7 "
 PARAMETERS = re.compile(
-    rb" 0 0 0 7 0 0 0 0 0 0 (\d+) 0 0 0 "
+    rb" 0 0 0 7 0 0 0 0 0 0 (\d{1,12}) 0 0 0 "
 )
 ROUTE_FIELDS = rb"(Amount|SideChain|SideChainAmount|Activated)"
 # Modulation sources seen in Pigments 7 presets. Names never contain "_".
@@ -55,6 +55,14 @@ class Rule:
 DEFAULT_RULE = Rule()
 ASSET_PREFIX = b"22 serialization::archive 10 0 0 "
 
+# Resource limits for untrusted input (zip bombs, absurd sizes).
+MAX_INPUT_BYTES = 2 << 30        # whole input file
+MAX_MEMBERS = 20_000             # ZIP entries per package
+MAX_MEMBER_BYTES = 512 << 20     # uncompressed size of one entry
+MAX_TOTAL_BYTES = 4 << 30        # uncompressed size of all entries
+MAX_RATIO = 1000                 # uncompressed / compressed, per entry
+MAX_DIGITS = 12                  # digits in any archive count or length
+
 
 class PresetError(ValueError):
     pass
@@ -88,7 +96,7 @@ class Reader:
 
     def number(self) -> int:
         value = self.token()
-        if not value.isdigit():
+        if not value.isdigit() or len(value) > MAX_DIGITS:
             raise PresetError("Invalid archive count or length")
         return int(value)
 
@@ -252,6 +260,21 @@ class PackageResult:
     skipped: list[tuple[str, str]]
 
 
+def check_limits(infos: list[zipfile.ZipInfo]) -> None:
+    """Reject packages that would exhaust memory, using declared sizes before any read."""
+    if len(infos) > MAX_MEMBERS:
+        raise PresetError(f"Package has too many entries (limit {MAX_MEMBERS})")
+    total = 0
+    for info in infos:
+        total += info.file_size
+        if info.file_size > MAX_MEMBER_BYTES:
+            raise PresetError(f"Package entry too large: {info.filename!r}")
+        if info.file_size > 1 << 20 and info.file_size > MAX_RATIO * max(info.compress_size, 1):
+            raise PresetError(f"Package entry has a suspicious compression ratio: {info.filename!r}")
+    if total > MAX_TOTAL_BYTES:
+        raise PresetError("Package uncompressed size exceeds the limit")
+
+
 def safe_member_name(name: str) -> None:
     parts = name.rstrip("/").split("/")
     if not name or any(part in ("", ".", "..") for part in parts) or "\\" in name or ":" in name or "\x00" in name:
@@ -274,7 +297,9 @@ def convert_package(data: bytes, *, skip_conflicts: bool = False, rule: Rule = D
             target_names = set()
             found_presets = 0
             target.comment = source.comment
-            for info in source.infolist():
+            infos = source.infolist()
+            check_limits(infos)
+            for info in infos:
                 safe_member_name(info.filename)
                 folded = info.filename.casefold()
                 if folded in source_names:
@@ -314,9 +339,11 @@ def convert_package(data: bytes, *, skip_conflicts: bool = False, rule: Rule = D
                 if destination.casefold() in target_names:
                     raise PresetError(f"Output package member collision: {destination}")
                 target_names.add(destination.casefold())
-                output_info = copy.copy(info)
-                output_info.filename = destination
-                output_info.orig_filename = destination
+                # Fresh metadata only: drop extra fields and external attributes
+                # (e.g. symlink or setuid mode bits) from the source entry.
+                output_info = zipfile.ZipInfo(destination, date_time=info.date_time)
+                output_info.compress_type = info.compress_type
+                output_info.external_attr = 0o600 << 16
                 target.writestr(output_info, payload)
             if not found_presets:
                 raise PresetError("No Pigments presets found in this package")
@@ -326,7 +353,7 @@ def convert_package(data: bytes, *, skip_conflicts: bool = False, rule: Rule = D
                 if check.testzip() is not None:
                     raise PresetError("Output ZIP integrity check failed")
         return PackageResult(result_data, converted, skipped)
-    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError) as exc:
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, zlib.error) as exc:
         raise PresetError(f"Invalid or unsupported PGTX package: {exc}") from exc
 
 
@@ -340,12 +367,14 @@ def iter_presets(data: bytes):
         return
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as package:
-            for info in package.infolist():
+            infos = package.infolist()
+            check_limits(infos)
+            for info in infos:
                 safe_member_name(info.filename)
                 parts = PurePosixPath(info.filename).parts
                 if len(parts) == 4 and parts[:2] in (("Pigments", "User"), ("Pigments", "Factory")) and not info.is_dir():
                     yield info.filename, Preset.parse(package.read(info))
-    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError) as exc:
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, zlib.error) as exc:
         raise PresetError(f"Invalid or unsupported PGTX package: {exc}") from exc
 
 
@@ -405,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
         failures = 0
         for path in paths:
             try:
+                if path.stat().st_size > MAX_INPUT_BYTES:
+                    raise PresetError("Input file is too large")
                 data = path.read_bytes()
                 if not (path.suffix.lower() == ".pgtx" or data.startswith((b"PK\x03\x04", b"22 serialization::archive"))):
                     continue
@@ -413,7 +444,7 @@ def main(argv: list[str] | None = None) -> int:
                 for source in sorted(summary):
                     dests = sorted(summary[source])
                     print(f"  {source}: {len(dests)} destination(s): {', '.join(dests)}")
-            except (OSError, PresetError) as exc:
+            except (OSError, ValueError, zlib.error) as exc:
                 failures += 1
                 print(f"ERROR {path.name}: {exc}", file=sys.stderr)
         return 1 if failures else 0
@@ -424,11 +455,15 @@ def main(argv: list[str] | None = None) -> int:
             if path.stem.endswith(rule.name_suffix):
                 print(f"SKIP {path.name}: already suffixed {rule.name_suffix}")
                 continue
-            data = path.read_bytes()
-            is_package = path.suffix.lower() == ".pgtx" or data.startswith(b"PK\x03\x04")
-            if args.input.is_dir() and not is_package and not data.startswith(b"22 serialization::archive"):
+            with path.open("rb") as stream:
+                head = stream.read(32)  # sniff before reading large unrelated files
+            is_package = path.suffix.lower() == ".pgtx" or head.startswith(b"PK\x03\x04")
+            if args.input.is_dir() and not is_package and not head.startswith(b"22 serialization::archive"):
                 print(f"SKIP {path.name}: not a preset/package")
                 continue
+            if path.stat().st_size > MAX_INPUT_BYTES:
+                raise PresetError("Input file is too large")
+            data = path.read_bytes()
             if is_package:
                 package = convert_package(data, skip_conflicts=args.skip_conflicts, rule=rule)
                 for member, reason in package.skipped:
@@ -455,7 +490,7 @@ def main(argv: list[str] | None = None) -> int:
             converted += 1
             action = "WOULD WRITE" if args.dry_run else "WROTE"
             print(f"{action} {target}: {summary}")
-        except (OSError, PresetError) as exc:
+        except (OSError, ValueError, zlib.error) as exc:
             failures += 1
             print(f"ERROR {path.name}: {exc}", file=sys.stderr)
     print(f"{converted} conversion(s); {failures} error(s).")
