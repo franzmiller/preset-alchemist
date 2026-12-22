@@ -72,6 +72,24 @@ class RuleTests(unittest.TestCase):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 main([str(src), "--source", "Nope"])
 
+    def test_inspect_is_read_only_and_lists_routes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "Example"
+            src.write_bytes(fixture([
+                (b"Modulations_Cutoff_LFO 2_Amount", b"0.4"),
+                (b"Modulations_Pan_AT_Amount", b"0.9"),
+                (b"Modulations_Pan_AT_SideChain", b"0.1"),
+            ]))
+            before = src.read_bytes()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main([str(src), "--inspect"])
+            self.assertEqual(code, 0)
+            self.assertIn("LFO 2: 1 destination(s): Cutoff", out.getvalue())
+            self.assertIn("AT: 1 destination(s): Pan", out.getvalue())
+            self.assertEqual(src.read_bytes(), before)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["Example"])
+
 
 if __name__ == "__main__":
     unittest.main()

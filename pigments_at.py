@@ -330,6 +330,38 @@ def convert_package(data: bytes, *, skip_conflicts: bool = False, rule: Rule = D
         raise PresetError(f"Invalid or unsupported PGTX package: {exc}") from exc
 
 
+ANY_ROUTE = re.compile(rb"^Modulations_(.+)_([^_]+)_" + ROUTE_FIELDS + b"$")
+
+
+def iter_presets(data: bytes):
+    """Yield (name, Preset) for a raw preset or each preset in a PGTX package."""
+    if not (data.startswith(b"PK\x03\x04")):
+        yield "(raw preset)", Preset.parse(data)
+        return
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            for info in package.infolist():
+                safe_member_name(info.filename)
+                parts = PurePosixPath(info.filename).parts
+                if len(parts) == 4 and parts[:2] in (("Pigments", "User"), ("Pigments", "Factory")) and not info.is_dir():
+                    yield info.filename, Preset.parse(package.read(info))
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError) as exc:
+        raise PresetError(f"Invalid or unsupported PGTX package: {exc}") from exc
+
+
+def inspect_routes(data: bytes) -> tuple[int, dict[str, set[str]]]:
+    """Read-only summary: preset count and {source: {destinations}} for routes with an Amount."""
+    count = 0
+    summary: dict[str, set[str]] = {}
+    for _, preset in iter_presets(data):
+        count += 1
+        for field in preset.fields:
+            match = ANY_ROUTE.fullmatch(field.key)
+            if match and match[3] == b"Amount":
+                summary.setdefault(match[2].decode("utf-8", "replace"), set()).add(match[1].decode("utf-8", "replace"))
+    return count, summary
+
+
 def output_name(path: Path, suffix: str = "_AT") -> str:
     return path.stem + suffix + path.suffix if path.suffix else path.name + suffix
 
@@ -359,6 +391,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source", default="Macro 1", help='modulation source to move routes away from (default: "Macro 1")')
     parser.add_argument("--target", default="AT", help='modulation source to move them to (default: "AT")')
     parser.add_argument("--suffix", help="name suffix for outputs (default: _<target>, e.g. _AT)")
+    parser.add_argument("--inspect", action="store_true", help="read-only: list modulation sources and their destinations, then exit")
     parser.add_argument("--skip-conflicts", action="store_true", help="omit conflicting presets from PGTX banks instead of rejecting the whole bank")
     args = parser.parse_args(argv)
     try:
@@ -368,6 +401,22 @@ def main(argv: list[str] | None = None) -> int:
     if not args.input.exists():
         parser.error("input does not exist")
     paths = sorted(p for p in args.input.iterdir() if p.is_file()) if args.input.is_dir() else [args.input]
+    if args.inspect:
+        failures = 0
+        for path in paths:
+            try:
+                data = path.read_bytes()
+                if not (path.suffix.lower() == ".pgtx" or data.startswith((b"PK\x03\x04", b"22 serialization::archive"))):
+                    continue
+                count, summary = inspect_routes(data)
+                print(f"{path.name}: {count} preset(s)")
+                for source in sorted(summary):
+                    dests = sorted(summary[source])
+                    print(f"  {source}: {len(dests)} destination(s): {', '.join(dests)}")
+            except (OSError, PresetError) as exc:
+                failures += 1
+                print(f"ERROR {path.name}: {exc}", file=sys.stderr)
+        return 1 if failures else 0
     failures = 0
     converted = 0
     for path in paths:

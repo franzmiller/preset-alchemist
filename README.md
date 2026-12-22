@@ -57,6 +57,10 @@ source for the same destination are conflicts, and unknown route properties are
 errors. **Only Macro 1 -> AT has been import-tested in Pigments.** Other rules
 change the same stored keys but are untested, so audition results before use.
 
+To see what a preset or bank contains before choosing a rule, run
+`python pigments_at.py "My Bank.pgtx" --inspect`. It is read-only: it lists each
+modulation source and the destinations it routes to, and writes nothing.
+
 ### Banks and conflicts
 
 - Bank package filenames gain `_AT`; their internal bank names are retained.
