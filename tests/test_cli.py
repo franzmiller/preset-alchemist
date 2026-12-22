@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from preset_alchemist.cli import main
+from preset_alchemist.cli import build_parser, main
 from preset_alchemist.products.pigments.factory_bank import main as bank_main
 from preset_alchemist.products.pigments.preset import Preset
 from preset_alchemist.products.pigments.rules import KNOWN_MODULATOR, MODULATORS
@@ -150,6 +150,29 @@ class PigmentsScopeTests(Workspace):
         code, _, err = run(main, other, "--remove-route", "--modulator", "AT")
         self.assertEqual(code, 1)
         self.assertIn("only been tested on Arturia Pigments 7", err)
+
+
+class ReadmeTests(unittest.TestCase):
+    def test_every_option_the_readme_mentions_exists(self):
+        import re
+        from preset_alchemist.products.pigments import factory_bank
+        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+        mentioned = set(re.findall(r"(?<![\w-])(--[a-z][a-z-]*)", readme))
+        real = {opt for action in build_parser()._actions for opt in action.option_strings}
+        bank_help = io.StringIO()
+        with contextlib.redirect_stdout(bank_help), contextlib.suppress(SystemExit):
+            factory_bank.main(["--help"])
+        real |= set(re.findall(r"(--[a-z][a-z-]*)", bank_help.getvalue()))
+        self.assertGreater(len(mentioned), 20)      # sanity: the pattern really finds them
+        self.assertEqual(sorted(mentioned - real), [])
+
+    def test_every_option_is_documented_in_the_readme(self):
+        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+        for action in build_parser()._actions:
+            for opt in action.option_strings:
+                if opt.startswith("--") and opt not in ("--help", "--version"):
+                    with self.subTest(opt):
+                        self.assertIn(opt, readme)
 
 
 class RecipeCliTests(Workspace):

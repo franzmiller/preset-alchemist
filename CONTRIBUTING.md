@@ -6,3 +6,6 @@
 - Run `python -m unittest discover -s tests -v` from the repo root.
 - Source files carry `SPDX-License-Identifier: AGPL-3.0-or-later`. Contributions are
   accepted under the same license.
+- **Out of scope:** anything meant to get around a license check, copy protection or
+  feature lock in Arturia software (for example, editing instruments you are not licensed
+  to edit). Issues and pull requests for that will be closed.
