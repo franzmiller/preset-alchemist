@@ -9,7 +9,7 @@ import unittest
 from preset_alchemist.cli import main
 from preset_alchemist.errors import PresetError, RouteConflict
 from preset_alchemist.products.pigments.preset import Preset
-from preset_alchemist.products.pigments.rules import DEFAULT_RULE, Rule, scale_amount, tagged_name
+from preset_alchemist.products.pigments.rules import Rule, scale_amount, tagged_name
 from test_converter import fixture
 
 
@@ -62,7 +62,6 @@ class RuleTests(unittest.TestCase):
         for args in [("Bogus", "AT"), ("AT", "AT"), ("Macro 1", "Mac_ro 2"), ("Macro 1", "AT", "../x")]:
             with self.subTest(args=args), self.assertRaises(PresetError):
                 Rule(*args)
-        self.assertEqual(DEFAULT_RULE.name_suffix, "_AT")
 
     def test_cli_source_target(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -70,11 +69,11 @@ class RuleTests(unittest.TestCase):
             src.write_bytes(fixture([(b"Modulations_Cutoff_Macro 3_Amount", b"0.6")]))
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                code = main([str(src), "--source", "Macro 3", "--target", "MW", "--output", tmp + "/o"])
+                code = main([str(src), "--from-modulator", "Macro 3", "--to-modulator", "MW", "--output-folder", tmp + "/o"])
             self.assertEqual(code, 0)
             self.assertIn(b"Modulations_Cutoff_MW_Amount", keys((Path(tmp) / "o" / "Example_PA").read_bytes()))
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-                main([str(src), "--source", "Nope"])
+                main([str(src), "--from-modulator", "Nope"])
 
     def test_inspect_is_read_only_and_lists_routes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -87,7 +86,7 @@ class RuleTests(unittest.TestCase):
             before = src.read_bytes()
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                code = main([str(src), "--inspect"])
+                code = main([str(src), "--list-routes"])
             self.assertEqual(code, 0)
             self.assertIn("LFO 2: 1 destination(s): Cutoff", out.getvalue())
             self.assertIn("AT: 1 destination(s): Pan", out.getvalue())
@@ -116,7 +115,7 @@ class NamingAndScaleTests(unittest.TestCase):
         self.assertEqual(tagged_name(b"Pad_PAD", b"_PA"), b"Pad_PAD_PA")  # only a trailing tag counts
 
     def test_default_suffixes(self):
-        self.assertEqual(DEFAULT_RULE.name_suffix, "_AT")
+        self.assertEqual(Rule("Macro 1", "AT").name_suffix, "_PA")   # no special case any more
         self.assertEqual(Rule("Macro 1", "AT", scale=0.5).name_suffix, "_PA")
         self.assertEqual(Rule("LFO 1", "Env 3").name_suffix, "_PA")
         self.assertEqual(Rule("LFO 1", "Env 3", "_x").name_suffix, "_x")
@@ -160,10 +159,10 @@ class NamingAndScaleTests(unittest.TestCase):
             src = Path(tmp) / "Example"
             src.write_bytes(fixture([(b"Modulations_Cutoff_AT_Amount", b"0.75")]))
             with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(main([str(src), "--source", "AT", "--scale", "0.5", "--output", tmp + "/o"]), 0)
+                self.assertEqual(main([str(src), "--from-modulator", "AT", "--scale-depth", "0.5", "--output-folder", tmp + "/o"]), 0)
             self.assertEqual(keys((Path(tmp) / "o" / "Example_PA").read_bytes())[b"Modulations_Cutoff_AT_Amount"], b"0.625")
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-                main([str(src), "--source", "AT"])  # in place without --scale
+                main([str(src), "--from-modulator", "AT"])  # in place without --scale
 
 
 if __name__ == "__main__":

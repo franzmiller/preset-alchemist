@@ -10,6 +10,7 @@ from preset_alchemist.errors import RouteConflict
 from preset_alchemist.products.pigments.factory_bank import header, user_copy
 from preset_alchemist.products.pigments.package import convert_package
 from preset_alchemist.products.pigments.preset import Preset
+from test_converter import AT_RULE
 
 
 BANK = os.environ.get("PIGMENTS_TEST_BANK")
@@ -21,8 +22,8 @@ class NativeBankTests(unittest.TestCase):
     def test_native_bank_conversion_and_resources(self):
         data = Path(BANK).read_bytes()
         with self.assertRaisesRegex(RouteConflict, "Beach Pad"):
-            convert_package(data)
-        result = convert_package(data, skip_conflicts=True)
+            convert_package(data, rule=AT_RULE)
+        result = convert_package(data, skip_conflicts=True, rule=AT_RULE)
         self.assertEqual(len(result.converted), 3)
         self.assertEqual(len(result.skipped), 1)
         with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(io.BytesIO(result.data)) as output:

@@ -29,6 +29,7 @@ do is skipped; a preset is written only if some step changed it.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from importlib import resources
 from pathlib import Path
 import tomllib
 
@@ -37,7 +38,7 @@ from .rules import Retarget, Rule
 
 MAX_RECIPE_BYTES = 64 * 1024
 MAX_STEPS = 100
-_TOP_KEYS = {"name", "suffix", "step"}
+_TOP_KEYS = {"name", "description", "suffix", "pinned", "step"}
 _STEP_KEYS = {
     "move": {"op", "source", "target", "factor"},
     "scale": {"op", "source", "factor"},
@@ -51,6 +52,8 @@ class Recipe:
     steps: tuple[Rule | Retarget, ...]
     suffix: str | None = None
     name: str = ""
+    description: str = ""
+    pinned: bool = False
 
     def __post_init__(self):
         if not self.steps:
@@ -85,9 +88,11 @@ class Recipe:
         unknown = set(doc) - _TOP_KEYS
         if unknown:
             raise RecipeError(f"Unknown recipe key(s): {', '.join(sorted(unknown))}")
-        for key in ("name", "suffix"):
+        for key in ("name", "description", "suffix"):
             if key in doc and not isinstance(doc[key], str):
                 raise RecipeError(f"{key!r} must be a string")
+        if "pinned" in doc and not isinstance(doc["pinned"], bool):
+            raise RecipeError("'pinned' must be true or false")
         raw_steps = doc.get("step")
         if not isinstance(raw_steps, list) or not all(isinstance(s, dict) for s in raw_steps):
             raise RecipeError("A recipe needs one or more [[step]] tables")
@@ -120,10 +125,38 @@ class Recipe:
                     steps.append(Rule(step["source"], step["source"], None, float(factor)))
             except ValueError as exc:  # PresetError from Rule validation
                 raise RecipeError(f"{where}: {exc}") from exc
-        return cls(tuple(steps), doc.get("suffix"), doc.get("name", ""))
+        return cls(tuple(steps), doc.get("suffix"), doc.get("name", ""), doc.get("description", ""), doc.get("pinned", False))
 
     @classmethod
     def from_file(cls, path: Path) -> Recipe:
         if path.stat().st_size > MAX_RECIPE_BYTES:
             raise RecipeError("Recipe file is too large")
         return cls.from_toml(path.read_text(encoding="utf-8"))
+
+
+def builtin_recipes() -> dict[str, Recipe]:
+    """Recipes bundled with the tool, by file name (without .toml)."""
+    folder = resources.files("preset_alchemist.products.pigments") / "recipes"
+    found = {}
+    for entry in sorted(folder.iterdir(), key=lambda e: e.name):
+        if entry.name.endswith(".toml"):
+            found[entry.name[:-5]] = Recipe.from_toml(entry.read_text(encoding="utf-8"))
+    return found
+
+
+def resolve_recipe(argument: str) -> Recipe:
+    """A bundled recipe by name (e.g. "mpe-to-at"), or a recipe file by path.
+
+    A bare name with no path separator and no .toml ending is looked up among the
+    bundled recipes only, so a stray file in the current folder can never shadow one.
+    """
+    is_name = not any(c in argument for c in "/\\") and not argument.endswith(".toml")
+    if is_name:
+        bundled = builtin_recipes()
+        if argument not in bundled:
+            raise RecipeError(
+                f"No bundled recipe named {argument!r} (available: {', '.join(bundled) or 'none'}). "
+                "To use a file, give its path ending in .toml")
+        return bundled[argument]
+    return Recipe.from_file(Path(argument))
+

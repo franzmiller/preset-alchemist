@@ -10,6 +10,11 @@ from preset_alchemist.cli import main
 from preset_alchemist.core.boost import sized
 from preset_alchemist.errors import PresetError
 from preset_alchemist.products.pigments.preset import PREFIX, Preset
+from preset_alchemist.products.pigments.rules import Rule
+
+
+# The classic MPE-slide (Macro 1) -> aftertouch move, as an explicit rule (there is no default).
+AT_RULE = Rule("Macro 1", "AT", "_AT")
 
 
 def fixture(extra=(), name=b"Example"):
@@ -32,7 +37,7 @@ class ConversionTests(unittest.TestCase):
             (b"Modulations_Pan_Macro 2_Amount", b"0.25"),
         ], name="Clarté".encode())
         source = Preset.parse(original)
-        result, routes = source.convert()
+        result, routes = source.convert(AT_RULE)
         converted = Preset.parse(result)
         self.assertEqual(converted.name, "Clarté_AT".encode())
         self.assertEqual(routes, ["Cutoff"])
@@ -43,7 +48,7 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(values[b"Modulations_Cutoff_AT_SideChainAmount"], b"0.8")
         self.assertEqual(values[b"Modulations_Pan_Macro 2_Amount"], b"0.25")
         self.assertEqual(original[source.binary_start:], result[converted.binary_start:])
-        self.assertIsNone(converted.convert()[0])
+        self.assertIsNone(converted.convert(AT_RULE)[0])
 
     def test_collision_rejects_whole_preset(self):
         preset = Preset.parse(fixture([
@@ -51,7 +56,7 @@ class ConversionTests(unittest.TestCase):
             (b"Modulations_Cutoff_AT_Amount", b"0.5"),
         ]))
         with self.assertRaisesRegex(PresetError, "conflicts"):
-            preset.convert()
+            preset.convert(AT_RULE)
 
     def test_existing_at_metadata_also_conflicts(self):
         preset = Preset.parse(fixture([
@@ -59,18 +64,18 @@ class ConversionTests(unittest.TestCase):
             (b"Modulations_Cutoff_AT_Activated", b"0"),
         ]))
         with self.assertRaisesRegex(PresetError, "conflicts"):
-            preset.convert()
+            preset.convert(AT_RULE)
 
     def test_unknown_property_rejected(self):
         with self.assertRaises(PresetError):
-            Preset.parse(fixture([(b"Modulations_Cutoff_Macro 1_NewProperty", b"1")])).convert()
+            Preset.parse(fixture([(b"Modulations_Cutoff_Macro 1_NewProperty", b"1")])).convert(AT_RULE)
 
     def test_route_without_amount_key_is_zero_depth_and_converts(self):
         # Pigments omits default values, so a route at depth 0.0 stores no Amount.
         result, routes = Preset.parse(fixture([
             (b"Modulations_Cutoff_Macro 1_SideChain", b"0.56666666"),
             (b"Modulations_Cutoff_Macro 1_SideChainAmount", b"0.75"),
-        ])).convert()
+        ])).convert(AT_RULE)
         values = {f.key: f.value for f in Preset.parse(result).fields}
         self.assertEqual(routes, ["Cutoff"])
         self.assertEqual(values[b"Modulations_Cutoff_AT_SideChain"], b"0.56666666")
@@ -82,7 +87,7 @@ class ConversionTests(unittest.TestCase):
                 Preset.parse(data)
 
     def test_no_routes_skipped(self):
-        self.assertIsNone(Preset.parse(fixture()).convert()[0])
+        self.assertIsNone(Preset.parse(fixture()).convert(AT_RULE)[0])
 
     def test_legacy_parameter_start_and_binary_metadata(self):
         raw = fixture([(b"Modulations_Cutoff_Macro 1_Amount", b"0.7")])
@@ -91,7 +96,7 @@ class ConversionTests(unittest.TestCase):
             b"14 ArpSeq_ArpMode 0.2",
         ).replace(b" 1 0 4 Blob ", b" 1 0 0 0 4 Blob ")
         source = Preset.parse(raw)
-        result, routes = source.convert()
+        result, routes = source.convert(AT_RULE)
         output = Preset.parse(result)
         self.assertEqual(routes, ["Cutoff"])
         self.assertEqual(source.fields[0].key, b"ArpSeq_ArpMode")
@@ -105,13 +110,13 @@ class ConversionTests(unittest.TestCase):
             original = fixture([(b"Modulations_Cutoff_Macro 1_Amount", b"1")])
             source.write_bytes(original)
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(main([str(source), "--dry-run"]), 0)
+                self.assertEqual(main([str(source), "--recipe", "mpe-to-at", "--dry-run"]), 0)
                 self.assertEqual(list(root.iterdir()), [source])
-                self.assertEqual(main([str(source)]), 0)
+                self.assertEqual(main([str(source), "--recipe", "mpe-to-at"]), 0)
                 output = root / "Example_AT"
                 generated = output.read_bytes()
-                self.assertEqual(main([str(source)]), 1)
-                self.assertEqual(main([str(output)]), 0)
+                self.assertEqual(main([str(source), "--recipe", "mpe-to-at"]), 1)
+                self.assertEqual(main([str(output), "--recipe", "mpe-to-at"]), 0)
             self.assertEqual(source.read_bytes(), original)
             self.assertEqual(output.read_bytes(), generated)
             self.assertEqual(len(list(root.iterdir())), 2)

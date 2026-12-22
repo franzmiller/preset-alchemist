@@ -13,7 +13,7 @@ import zlib
 from ...core.package import check_limits, safe_member_name
 from ...errors import PresetError, RouteConflict
 from .preset import ASSET_PREFIX, Preset, validate_assets
-from .rules import ANY_ROUTE, DEFAULT_RULE, Retarget, Rule, tagged_name
+from .rules import ANY_ROUTE, Retarget, Rule, tagged_name
 
 
 @dataclass
@@ -23,7 +23,7 @@ class PackageResult:
     skipped: list[tuple[str, str]]
 
 
-def convert_package(data: bytes, *, skip_conflicts: bool = False, rule: "Rule | Retarget | Recipe" = DEFAULT_RULE,
+def convert_package(data: bytes, *, rule: "Rule | Retarget | Recipe", skip_conflicts: bool = False,
                     destinations: "frozenset[str] | None" = None) -> PackageResult:
     """Convert each preset in a PGTX ZIP, retaining its embedded resources.
 

@@ -1,6 +1,7 @@
-# Move Macro 1 routes to aftertouch at 60% depth (aftertouch is often more sensitive
-# than slide), and halve mod-wheel depth everywhere. Steps run in order.
+# MPE to aftertouch at 60% depth (aftertouch is often more sensitive than slide), and
+# halve mod-wheel depth everywhere. Steps run in order.
 name = "Soft aftertouch"
+description = "MPE slide (Macro 1) to aftertouch at 60% depth, mod wheel halved"
 suffix = "_soft"
 
 [[step]]

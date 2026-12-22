@@ -24,9 +24,9 @@ class Rule:
 
     If source == target the routes stay where they are and only `scale` applies.
     """
-    source: str = "Macro 1"
-    target: str = "AT"
-    suffix: str | None = None  # appended to preset/file names; see name_suffix
+    source: str
+    target: str
+    suffix: str | None = None  # appended to preset/file names; default _PA
     scale: float | None = None  # multiplies each route's -1..1 depth (Amount only)
 
     def __post_init__(self):
@@ -42,15 +42,11 @@ class Rule:
 
     @property
     def name_suffix(self) -> str:
-        """Tag appended to output names. `_AT` is kept only for the classic Macro 1 -> AT move."""
-        if self.suffix is not None:
-            return self.suffix
-        return "_AT" if (self.source, self.target, self.scale) == ("Macro 1", "AT", None) else "_PA"
+        """Tag appended to output names."""
+        return self.suffix if self.suffix is not None else "_PA"
 
     def route(self, source: str) -> re.Pattern:
         return re.compile(rb"^(Modulations_.+)_" + re.escape(source.encode()) + b"_" + ROUTE_FIELDS + b"$")
-
-DEFAULT_RULE = Rule()
 
 # Destination names (parameter names) seen in Pigments 7 routes: no underscores.
 DESTINATION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 /.+&()-]{0,63}")

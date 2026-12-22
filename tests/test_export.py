@@ -12,6 +12,7 @@ import zipfile
 from preset_alchemist.core.boost import sized
 from preset_alchemist.products.pigments.package import convert_package
 from preset_alchemist.products.pigments.preset import PREFIX, Preset
+from test_converter import AT_RULE
 
 
 EXPORT = os.environ.get("PIGMENTS_TEST_EXPORT")
@@ -44,7 +45,7 @@ def make_import_check(data):
         with zipfile.ZipFile(input_buffer, "w") as target:
             target.comment = source.comment
             target.writestr(clone, restored)
-    result = convert_package(input_buffer.getvalue())
+    result = convert_package(input_buffer.getvalue(), rule=AT_RULE)
     expected = original[:len(PREFIX)] + sized(source_name + b"_AT") + original[preset.name_end:]
     with zipfile.ZipFile(io.BytesIO(result.data)) as check:
         if check.testzip() is not None or len(check.infolist()) != 1:

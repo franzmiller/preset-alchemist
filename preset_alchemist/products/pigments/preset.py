@@ -10,7 +10,7 @@ import re
 
 from ...core.boost import Reader, sized
 from ...errors import PresetError, RouteConflict
-from .rules import DEFAULT_RULE, Retarget, Rule, ROUTE_FIELDS, format_value, scale_amount, tagged_name
+from .rules import Retarget, Rule, ROUTE_FIELDS, format_value, scale_amount, tagged_name
 
 PREFIX = b"22 serialization::archive 10 0 7 0 7 "
 PARAMETERS = re.compile(
@@ -126,7 +126,7 @@ class Preset:
         asset_count = validate_assets(data, reader.pos)
         return cls(data, name, name_end, fields, binary_start, reader.pos, asset_count)
 
-    def convert(self, rule: "Rule | Retarget | Recipe" = DEFAULT_RULE,
+    def convert(self, rule: "Rule | Retarget | Recipe",
                 destinations: "frozenset[str] | None" = None) -> tuple[bytes | None, list[str]]:
         """Apply one rule, or every step of a recipe, and tag the preset name once.
 

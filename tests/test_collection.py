@@ -12,6 +12,7 @@ from preset_alchemist.errors import PresetError
 from preset_alchemist.products.pigments.factory_bank import build_bank, header
 from preset_alchemist.products.pigments.package import convert_package
 from preset_alchemist.products.pigments.preset import Preset
+from test_converter import AT_RULE
 
 
 COLLECTION = os.environ.get("PIGMENTS_TEST_PRESETS")
@@ -35,7 +36,7 @@ class CollectionTests(unittest.TestCase):
                     output.data[output.binary_start:output.archive_end],
                     original.data[original.binary_start:original.archive_end],
                 )
-        result = convert_package(data, skip_conflicts=True)
+        result = convert_package(data, skip_conflicts=True, rule=AT_RULE)
         self.assertEqual(len(result.converted) + len(result.skipped), len(paths))
         print(f"\nFactory automation: {len(members)} user copies; {len(result.converted)} AT conversions; {len(result.skipped)} omitted.")
 
@@ -56,10 +57,10 @@ class CollectionTests(unittest.TestCase):
                 collisions = set(moving.values()) & set(fields)
                 if collisions:
                     with self.assertRaisesRegex(PresetError, "conflicts"):
-                        source.convert()
+                        source.convert(AT_RULE)
                     rejected += 1
                     continue
-                result, routes = source.convert()
+                result, routes = source.convert(AT_RULE)
                 if not moving or source.name.endswith(b"_AT"):
                     self.assertIsNone(result)
                     skipped += 1
@@ -77,7 +78,7 @@ class CollectionTests(unittest.TestCase):
                     data[source.name_end:source.fields[0].start],
                 )
                 self.assertEqual(result[output.binary_start:], data[source.binary_start:])
-                self.assertIsNone(output.convert()[0], "A converted preset must not convert twice")
+                self.assertIsNone(output.convert(AT_RULE)[0], "A converted preset must not convert twice")
                 expected_routes = sum(key.endswith(b"_Amount") for key in moving)
                 self.assertEqual(len(routes), expected_routes)
                 converted += 1

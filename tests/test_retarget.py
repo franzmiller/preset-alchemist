@@ -171,13 +171,13 @@ class CliTests(unittest.TestCase):
             self.assertEqual(out.strip().splitlines(), ["F1 Cutoff", "F1 Resonance"])
             (root / "dest.txt").write_text("F1 Cutoff\nF2 Cutoff\n")
             # without the allow-list: refused, nothing written
-            code, _, err = self.run_cli(root / "Example", "--retarget", "F1 Cutoff", "F2 Cutoff", "--output", root / "o")
+            code, _, err = self.run_cli(root / "Example", "--retarget-destination", "F1 Cutoff", "F2 Cutoff", "--output-folder", root / "o")
             self.assertEqual(code, 2)
-            self.assertIn("--destinations", err)
+            self.assertIn("--destinations-file", err)
             self.assertFalse((root / "o").exists())
             before = (root / "Example").read_bytes()
-            code, out, _ = self.run_cli(root / "Example", "--retarget", "F1 Cutoff", "F2 Cutoff",
-                                        "--destinations", root / "dest.txt", "--source", "MW", "--output", root / "o")
+            code, out, _ = self.run_cli(root / "Example", "--retarget-destination", "F1 Cutoff", "F2 Cutoff",
+                                        "--destinations-file", root / "dest.txt", "--from-modulator", "MW", "--output-folder", root / "o")
             self.assertEqual(code, 0, out)
             v = values((root / "o" / "Example_PA").read_bytes())
             self.assertIn(b"Modulations_F2 Cutoff_MW_Amount", v)
@@ -189,12 +189,12 @@ class CliTests(unittest.TestCase):
             root = Path(tmp)
             (root / "Example").write_bytes(sample())
             (root / "dest.txt").write_text("F2 Cutoff\n")
-            for extra in (["--scale", "2"], ["--target", "AT"], ["--recipe", str(root / "r.toml")]):
+            for extra in (["--scale-depth", "2"], ["--to-modulator", "AT"], ["--recipe", str(root / "r.toml")]):
                 with self.subTest(extra=extra):
-                    code, _, err = self.run_cli(root / "Example", "--retarget", "F1 Cutoff", "F2 Cutoff",
-                                                "--destinations", root / "dest.txt", *extra)
+                    code, _, err = self.run_cli(root / "Example", "--retarget-destination", "F1 Cutoff", "F2 Cutoff",
+                                                "--destinations-file", root / "dest.txt", *extra)
                     self.assertEqual(code, 2)
-            code, _, err = self.run_cli(root / "Example", "--retarget", "F1 Cutoff", "F2 Cutoff", "--destinations", root / "missing.txt")
+            code, _, err = self.run_cli(root / "Example", "--retarget-destination", "F1 Cutoff", "F2 Cutoff", "--destinations-file", root / "missing.txt")
             self.assertEqual(code, 2)
 
     def test_recipe_with_retarget_needs_destinations(self):
@@ -202,11 +202,11 @@ class CliTests(unittest.TestCase):
             root = Path(tmp)
             (root / "Example").write_bytes(sample())
             (root / "r.toml").write_text(RecipeRetargetTests.TEXT)
-            code, _, err = self.run_cli(root / "Example", "--recipe", root / "r.toml", "--output", root / "o")
+            code, _, err = self.run_cli(root / "Example", "--recipe", root / "r.toml", "--output-folder", root / "o")
             self.assertEqual(code, 2)
-            self.assertIn("--destinations", err)
+            self.assertIn("--destinations-file", err)
             (root / "dest.txt").write_text("F2 Cutoff\n")
-            code, _, _ = self.run_cli(root / "Example", "--recipe", root / "r.toml", "--destinations", root / "dest.txt", "--output", root / "o")
+            code, _, _ = self.run_cli(root / "Example", "--recipe", root / "r.toml", "--destinations-file", root / "dest.txt", "--output-folder", root / "o")
             self.assertEqual(code, 0)
 
 

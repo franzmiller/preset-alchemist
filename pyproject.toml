@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "preset-alchemist"
 version = "0.1.0.dev0"
-description = "An unofficial preset toolkit for Arturia synths (not affiliated with Arturia)."
+description = "An unofficial preset toolkit for Arturia synths: edit modulation routes in Pigments presets (not affiliated with Arturia)."
 readme = "README.md"
 authors = [{ name = "Franz Miller" }]
 requires-python = ">=3.11"
@@ -23,3 +23,6 @@ py-modules = ["pigments_at", "factory_bank"]  # compatibility entry points
 
 [tool.setuptools.packages.find]
 include = ["preset_alchemist*"]
+
+[tool.setuptools.package-data]
+"preset_alchemist.products.pigments" = ["recipes/*.toml"]

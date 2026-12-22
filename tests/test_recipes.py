@@ -11,7 +11,7 @@ from preset_alchemist.cli import main
 from preset_alchemist.errors import PresetError, RecipeError, RouteConflict
 from preset_alchemist.products.pigments.package import convert_package
 from preset_alchemist.products.pigments.preset import Preset
-from preset_alchemist.products.pigments.recipe import MAX_RECIPE_BYTES, MAX_STEPS, Recipe
+from preset_alchemist.products.pigments.recipe import MAX_RECIPE_BYTES, MAX_STEPS, Recipe, builtin_recipes
 from preset_alchemist.products.pigments.rules import Rule
 from test_converter import fixture
 from test_packages import package
@@ -53,11 +53,13 @@ class ParseTests(unittest.TestCase):
         self.assertEqual([(s.source, s.target, s.scale) for s in recipe.steps],
                          [("Macro 1", "AT", 0.5), ("MW", "MW", 0.5)])
 
-    def test_default_suffix_is_pa_and_single_classic_step_keeps_at(self):
+    def test_default_suffix_is_pa_and_an_explicit_suffix_wins(self):
         two = Recipe.from_toml('[[step]]\nop="move"\nsource="LFO 1"\ntarget="LFO 2"\n')
         self.assertEqual(two.name_suffix, "_PA")
-        classic = Recipe.from_toml('[[step]]\nop="move"\nsource="Macro 1"\ntarget="AT"\n')
-        self.assertEqual(classic.name_suffix, "_AT")
+        one = Recipe.from_toml('[[step]]\nop="move"\nsource="Macro 1"\ntarget="AT"\n')
+        self.assertEqual(one.name_suffix, "_PA")
+        pinned = Recipe.from_toml('suffix="_AT"\n[[step]]\nop="move"\nsource="Macro 1"\ntarget="AT"\n')
+        self.assertEqual(pinned.name_suffix, "_AT")
 
     def test_malformed_recipes_rejected(self):
         step = 'op="move"\nsource="Macro 1"\ntarget="AT"\n'
@@ -169,10 +171,10 @@ class CliTests(unittest.TestCase):
             root = Path(tmp)
             (root / "Example").write_bytes(sample())
             (root / "soft.toml").write_text(SOFT)
-            code, out, _ = self.run_cli(root / "Example", "--recipe", root / "soft.toml", "--output", root / "o")
+            code, out, _ = self.run_cli(root / "Example", "--recipe", root / "soft.toml", "--output-folder", root / "o")
             self.assertEqual(code, 0, out)
             self.assertTrue((root / "o" / "Example_soft").exists())
-            code, _, _ = self.run_cli(root / "Example", "--recipe", root / "soft.toml", "--suffix", "_x", "--output", root / "o2")
+            code, _, _ = self.run_cli(root / "Example", "--recipe", root / "soft.toml", "--name-suffix", "_x", "--output-folder", root / "o2")
             self.assertEqual(code, 0)
             self.assertTrue((root / "o2" / "Example_x").exists())
 
@@ -182,7 +184,7 @@ class CliTests(unittest.TestCase):
             (root / "Example").write_bytes(sample())
             (root / "soft.toml").write_text(SOFT)
             (root / "bad.toml").write_text("colour = 1")
-            for extra in (["--source", "AT"], ["--target", "AT"], ["--scale", "2"]):
+            for extra in (["--from-modulator", "AT"], ["--to-modulator", "AT"], ["--scale-depth", "2"]):
                 with self.subTest(extra=extra):
                     code, _, err = self.run_cli(root / "Example", "--recipe", root / "soft.toml", *extra)
                     self.assertEqual(code, 2)
@@ -190,10 +192,15 @@ class CliTests(unittest.TestCase):
             self.assertEqual(self.run_cli(root / "Example", "--recipe", root / "bad.toml")[0], 2)
             self.assertEqual(self.run_cli(root / "Example", "--recipe", root / "missing.toml")[0], 2)
 
-    def test_shipped_example_recipes_parse(self):
-        for path in sorted((Path(__file__).resolve().parent.parent / "recipes").glob("*.toml")):
-            with self.subTest(path.name):
-                self.assertGreaterEqual(len(Recipe.from_file(path).steps), 1)
+    def test_bundled_recipes_parse_and_exactly_one_is_pinned(self):
+        bundled = builtin_recipes()
+        self.assertGreaterEqual(len(bundled), 2)
+        self.assertIn("mpe-to-at", bundled)
+        for name, recipe in bundled.items():
+            with self.subTest(name):
+                self.assertGreaterEqual(len(recipe.steps), 1)
+                self.assertTrue(recipe.description)
+        self.assertEqual([n for n, r in bundled.items() if r.pinned], ["mpe-to-at"])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,13 @@
+# Pinned recipe: MPE to aftertouch.
+# With MPE on, Pigments maps MPE slide to Macro 1. This moves every Macro 1 route to
+# aftertouch (AT), so the presets respond to aftertouch without MPE. Disable MPE in
+# Pigments afterwards to free the Macro 1 knob.
+name = "MPE to AT"
+description = "Move MPE slide (Macro 1) routes to aftertouch (AT)"
+suffix = "_AT"
+pinned = true
+
+[[step]]
+op = "move"
+source = "Macro 1"
+target = "AT"

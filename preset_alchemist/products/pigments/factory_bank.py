@@ -127,30 +127,32 @@ def build_bank(paths: list[Path], bank: str) -> tuple[bytes, list[str]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, epilog=DISCLAIMER)
+    parser = argparse.ArgumentParser(description=__doc__, epilog=DISCLAIMER, allow_abbrev=False)
     parser.add_argument("--version", action="version", version=f"Preset Alchemist {__version__}\n{DISCLAIMER}")
-    parser.add_argument("input", nargs="+", type=Path, help="raw preset files or folders (non-recursive)")
-    parser.add_argument("--bank", required=True, help="new user bank name")
-    parser.add_argument("--output", required=True, type=Path, help="new .pgtx bank file")
-    parser.add_argument("--dry-run", action="store_true", help="validate all copies without writing")
+    parser.add_argument("input_paths", nargs="+", type=Path, metavar="INPUT_PATH",
+                        help="raw preset files, or folders of them (folders are not searched recursively)")
+    parser.add_argument("--bank-name", required=True, metavar="NAME", help="name of the new user bank")
+    parser.add_argument("--output-file", required=True, type=Path, metavar="FILE",
+                        help="the new .pgtx bank file to create (a file path, not a folder)")
+    parser.add_argument("--dry-run", action="store_true", help="validate all copies, but write nothing")
     args = parser.parse_args(argv)
-    if args.output.suffix.lower() != ".pgtx":
-        parser.error("output must have a .pgtx extension")
+    if args.output_file.suffix.lower() != ".pgtx":
+        parser.error("--output-file must end in .pgtx")
     try:
-        if args.output.exists():
-            raise PresetError(f"Output already exists: {args.output}")
+        if args.output_file.exists():
+            raise PresetError(f"Output already exists: {args.output_file}")
         paths = []
-        for path in args.input:
+        for path in args.input_paths:
             if path.is_dir():
                 paths.extend(sorted(p for p in path.iterdir() if p.is_file()))
             else:
                 paths.append(path)
-        result, members = build_bank(paths, args.bank)
+        result, members = build_bank(paths, args.bank_name)
         for member in members:
             print(f"COPY {member}")
         if not args.dry_run:
-            write_new(args.output, result)
-        print(f"{'WOULD WRITE' if args.dry_run else 'WROTE'} {args.output}: {len(members)} user copies")
+            write_new(args.output_file, result)
+        print(f"{'WOULD WRITE' if args.dry_run else 'WROTE'} {args.output_file}: {len(members)} user copies")
         print("Factory resources must be installed. Modulation routes are unchanged.")
         return 0
     except (OSError, PresetError) as exc:

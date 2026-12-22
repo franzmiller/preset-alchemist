@@ -12,7 +12,7 @@ from preset_alchemist.errors import PresetError
 from preset_alchemist.products.pigments.factory_bank import build_bank, header, main, user_copy
 from preset_alchemist.products.pigments.package import convert_package
 from preset_alchemist.products.pigments.preset import PREFIX, Preset
-from test_converter import fixture
+from test_converter import AT_RULE, fixture
 from test_packages import assets
 
 
@@ -65,7 +65,7 @@ class FactoryBankTests(unittest.TestCase):
             b.write_bytes(factory_fixture(name=b"Second"))
             data, members = build_bank([a, b], "Factory Copies")
             self.assertEqual(len(members), 2)
-            converted = convert_package(data)
+            converted = convert_package(data, rule=AT_RULE)
             self.assertEqual(len(converted.converted), 2)
             with zipfile.ZipFile(io.BytesIO(converted.data)) as archive:
                 for info in archive.infolist():
@@ -83,7 +83,7 @@ class FactoryBankTests(unittest.TestCase):
             original = factory_fixture()
             source.write_bytes(original)
             target = root / "Copies.pgtx"
-            args = [str(source), "--bank", "Copies", "--output", str(target)]
+            args = [str(source), "--bank-name", "Copies", "--output-file", str(target)]
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(main([*args, "--dry-run"]), 0)
                 self.assertFalse(target.exists())
