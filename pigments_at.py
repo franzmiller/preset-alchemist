@@ -245,10 +245,11 @@ class Preset:
                     f"Existing {rule.target} assignment conflicts with "
                     + field.key.decode("utf-8", errors="replace")
                 )
-            if match[2] == b"Amount":
-                destinations.append(match[1][len(b"Modulations_"):].decode("utf-8", errors="replace"))
-            elif match[1] + src_tag + b"Amount" not in keys:
-                raise PresetError(f"{rule.source} route property has no corresponding amount")
+            # Pigments omits properties at their default, so a route at depth 0.0
+            # has no Amount key. Don't require one; just report each destination once.
+            destination_name = match[1][len(b"Modulations_"):].decode("utf-8", errors="replace")
+            if destination_name not in destinations:
+                destinations.append(destination_name)
             edits.append((field.start, field.key_end, sized(target)))
         if not edits:
             return None, [f"no {rule.source} routes"]

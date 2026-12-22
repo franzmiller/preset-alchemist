@@ -249,3 +249,20 @@ identity. The existing user-copy helper still checks for product discriminator 2
 
 The evidence supports a shared **Arturia preset-toolkit framework**, not arbitrary
 sound conversion between different Arturia instruments.
+
+## Modulation route value encoding (Pigments 7, verified by controlled saves)
+
+Established by saving one preset with a single route (`LFO 1` -> `F1 Cutoff`, and
+`LFO 1` -> `Engine1 Fine`) at known depths and comparing the files.
+
+| Property | Encoding |
+| --- | --- |
+| `..._Amount`, `..._SideChainAmount` | Centered scale: `stored = (knob + 1) / 2`, where `knob` is the -1.0 to +1.0 value shown in the UI. -1.0 -> `0`, -0.5 -> `0.25`, 0.0 -> `0.5`, +0.5 -> `0.75`, +1.0 -> `1`. Linear, and the same for both destinations tested. |
+| Defaults are omitted | A property equal to its default is not written. Depth 0.0 (stored `0.5`) produces **no Amount key**, and a route whose properties are all default does not appear at all. A route may therefore have a `SideChain` key and no `Amount`. |
+| `..._Activated` | Written as `0` only when the route is switched off; absent means on. |
+| `..._SideChain` | Modulator selector, `index / 30`. Observed: `Macro 2` = 17/30 (0.56666666), `Macro 3` = 18/30 (0.6), `Env 3` = 23/30 (0.76666665). The full index table is not yet known. |
+
+Consequence for edits: scaling a depth by a factor `k` is `0.5 + k * (stored - 0.5)`
+clamped to `[0, 1]`, never `k * stored`. Unmeasured: other destinations with
+non-bipolar ranges, and the remaining modulator indices.
+

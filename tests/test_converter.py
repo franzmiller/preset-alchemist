@@ -57,10 +57,20 @@ class ConversionTests(unittest.TestCase):
         with self.assertRaisesRegex(PresetError, "conflicts"):
             preset.convert()
 
-    def test_unknown_property_and_orphan_sidechain_rejected(self):
-        for suffix in (b"NewProperty", b"SideChain"):
-            with self.subTest(suffix=suffix), self.assertRaises(PresetError):
-                Preset.parse(fixture([(b"Modulations_Cutoff_Macro 1_" + suffix, b"1")])).convert()
+    def test_unknown_property_rejected(self):
+        with self.assertRaises(PresetError):
+            Preset.parse(fixture([(b"Modulations_Cutoff_Macro 1_NewProperty", b"1")])).convert()
+
+    def test_route_without_amount_key_is_zero_depth_and_converts(self):
+        # Pigments omits default values, so a route at depth 0.0 stores no Amount.
+        result, routes = Preset.parse(fixture([
+            (b"Modulations_Cutoff_Macro 1_SideChain", b"0.56666666"),
+            (b"Modulations_Cutoff_Macro 1_SideChainAmount", b"0.75"),
+        ])).convert()
+        values = {f.key: f.value for f in Preset.parse(result).fields}
+        self.assertEqual(routes, ["Cutoff"])
+        self.assertEqual(values[b"Modulations_Cutoff_AT_SideChain"], b"0.56666666")
+        self.assertNotIn(b"Modulations_Cutoff_AT_Amount", values)
 
     def test_corrupt_or_unsupported_data_rejected(self):
         for data in (b"not a preset", fixture()[:-5], fixture().replace(b"4 Blob", b"9000 Blob"), fixture() + b"extra"):
