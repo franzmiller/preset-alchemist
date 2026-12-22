@@ -16,13 +16,13 @@ import sys
 import textwrap
 import zlib
 
-from . import DISCLAIMER, __version__
+from . import DISCLAIMER, TESTED_ON, __version__
 from .core.package import write_new
 from .errors import PresetError
 from .products.pigments.package import convert_package, inspect_routes
 from .products.pigments.preset import Preset
 from .products.pigments.recipe import builtin_recipes, resolve_recipe
-from .products.pigments.rules import Depth, Step, tagged_name
+from .products.pigments.rules import MODULATORS, Depth, Step, tagged_name
 from .products.pigments.targets import list_targets, load_targets
 
 MAX_INPUT_BYTES = 2 << 30        # whole input file
@@ -39,8 +39,15 @@ examples (start from a .pgtx exported by Pigments; add --dry-run to preview):
   %(prog)s MyBank.pgtx --scale-depth 0.5 --modulator AT        # halve the depth of every AT route
   %(prog)s MyBank.pgtx --min-depth -0.6 --max-depth 0.6        # no route stronger than 0.6 either way
   %(prog)s MyBank.pgtx --list-targets > targets.txt
+  %(prog)s --list-modulators
   %(prog)s --list-recipes
 """
+
+TESTED = f"Tested on {TESTED_ON} only. Other Arturia synths may share the file format but use different\nmodulator and knob names, which this tool does not know, so they are not supported yet."
+
+MODULATOR_HELP = ("modulator names for --modulator and --to-modulator (Pigments): "
+                  + ", ".join(name for name, _ in MODULATORS)
+                  + "\n(also AudioSrcN, ControlSrcN, SrcN). Knob names are listed from your own presets with --list-targets.")
 
 NO_OPERATION = """no operation chosen; nothing was changed. Pick one:
   --recipe NAME_OR_FILE                  run a recipe (for example: --recipe mpe-to-at; see --list-recipes)
@@ -62,13 +69,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Edit the modulation routes in Arturia Pigments 7 presets and banks.\n"
+            f"{TESTED}\n"
             "A route is one modulator (LFO 1, AT, Macro 1, ...) driving one knob (parameter), with a depth\n"
             "from -1.0 to +1.0. Choose one operation, or a read-only --list option."),
-        epilog=EXAMPLES + "\n" + textwrap.fill(DISCLAIMER, 96),
+        epilog=EXAMPLES + "\n" + MODULATOR_HELP + "\n\n" + textwrap.fill(DISCLAIMER, 96),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,  # no silent prefix matching
     )
-    parser.add_argument("--version", action="version", version=f"Preset Alchemist {__version__}\n{DISCLAIMER}")
+    parser.add_argument("--version", action="version", version=f"Preset Alchemist {__version__}\nTested on {TESTED_ON} only.\n{DISCLAIMER}")
     parser.add_argument("input_path", nargs="?", type=Path, metavar="INPUT_PATH",
                         help="a PGTX preset or bank, a raw preset file, or a folder of them (not searched recursively)")
 
@@ -109,6 +117,8 @@ def build_parser() -> argparse.ArgumentParser:
     reading.add_argument("--list-routes", action="store_true", help="show each modulator and the knobs it drives")
     reading.add_argument("--list-targets", action="store_true",
                          help="print every knob (parameter) that has a route, one per line (save it as a targets file)")
+    reading.add_argument("--list-modulators", action="store_true",
+                         help="show the modulator names Pigments uses (what to give --modulator and --to-modulator)")
     reading.add_argument("--list-recipes", action="store_true", help="show the bundled recipes (the pinned one first)")
 
     out = parser.add_argument_group("output and safety")
@@ -128,7 +138,7 @@ def build_operation(parser: argparse.ArgumentParser, args: argparse.Namespace):
                                ("copy", args.copy_route), ("reroute", args.re_route)) if flag]
     depth_given = args.invert_depth or any(getattr(args, name) is not None for name in DEPTH_OPTIONS)
     picked = any(v is not None for v in (args.modulator, args.target, args.to_modulator, args.to_target))
-    reads = [args.list_routes, args.list_targets, args.list_recipes]
+    reads = [args.list_routes, args.list_targets, args.list_recipes, args.list_modulators]
     if any(reads):
         if sum(reads) > 1:
             parser.error("choose only one --list-* option at a time")
@@ -173,6 +183,17 @@ def read_checked(path: Path) -> bytes:
     return path.read_bytes()
 
 
+def print_modulators() -> int:
+    width = max(len(name) for name, _ in MODULATORS)
+    for name, what in MODULATORS:
+        print(f"{name:<{width}}  {what}")
+    print(f"{'AudioSrcN':<{width}}  audio sources (N is a number)")
+    print(f"{'ControlSrcN':<{width}}  control sources (N is a number)")
+    print(f"{'SrcN':<{width}}  older presets' sources (N is a number)")
+    print(f"\nThese are the names Pigments 7 stores. {TESTED}")
+    return 0
+
+
 def print_recipes() -> int:
     recipes = sorted(builtin_recipes().items(), key=lambda item: (not item[1].pinned, item[0]))
     for name, recipe in recipes:
@@ -186,6 +207,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     operation = build_operation(parser, args)
+    if args.list_modulators:
+        return print_modulators()
     if args.list_recipes:
         return print_recipes()
     if args.input_path is None:

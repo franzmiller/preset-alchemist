@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Franz Miller
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Preset Alchemist: an unofficial preset toolkit for Arturia synths."""
+"""Preset Alchemist: an unofficial preset toolkit for Arturia synths (tested on Pigments 7 only)."""
 
 from __future__ import annotations
 
@@ -13,3 +13,5 @@ DISCLAIMER = (
     "You remain bound by your Arturia license agreements. For personal use; "
     "do not redistribute factory content."
 )
+
+TESTED_ON = "Arturia Pigments 7 (7.0.1.6772)"

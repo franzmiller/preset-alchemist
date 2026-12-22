@@ -23,6 +23,35 @@ ROUTE_FIELDS = rb"(Amount|SideChain|SideChainAmount|Activated)"
 KNOWN_MODULATOR = re.compile(
     r"AT|MW|Velo|KBD|EXP|S&H|Turing|Binary|Env VCA|(?:Macro|LFO|Env|Func|Comb) \d+|(?:AudioSrc|ControlSrc|Src)\d+"
 )
+# The names Pigments 7 stores for its modulators, with what they are. The first column is
+# what you type for --modulator. Descriptions of the Random sources are inferred from how
+# the presets were saved in the Pigments UI; check them against your own copy.
+MODULATORS = (
+    ("AT", "Aftertouch"),
+    ("MW", "Mod wheel"),
+    ("Velo", "Velocity"),
+    ("KBD", "Keyboard tracking"),
+    ("EXP", "Expression"),
+    ("Env VCA", "Amp envelope"),
+    ("Env 2", "Envelope 2"),
+    ("Env 3", "Envelope 3"),
+    ("LFO 1", "LFO 1"),
+    ("LFO 2", "LFO 2"),
+    ("LFO 3", "LFO 3"),
+    ("Func 1", "Function 1"),
+    ("Func 2", "Function 2"),
+    ("Func 3", "Function 3"),
+    ("Turing", "Random 1"),
+    ("S&H", "Random 2 (sample and hold)"),
+    ("Binary", "Random 3"),
+    ("Comb 1", "Combinate 1"),
+    ("Comb 2", "Combinate 2"),
+    ("Comb 3", "Combinate 3"),
+    ("Macro 1", "Macro 1 (MPE slide when MPE is on)"),
+    ("Macro 2", "Macro 2"),
+    ("Macro 3", "Macro 3"),
+    ("Macro 4", "Macro 4"),
+)
 # Knob (parameter) names seen in Pigments 7 routes: no underscores.
 TARGET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 /.+&()-]{0,63}")
 SUFFIX = re.compile(r"[A-Za-z0-9_ -]+")

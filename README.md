@@ -1,6 +1,6 @@
 # Preset Alchemist
 
-*An unofficial preset toolkit for Arturia synths.*
+*An unofficial preset toolkit for Arturia synths. Tested on Pigments 7 only.*
 
 Preset Alchemist is an independent project. It is **not affiliated with,
 endorsed by, or sponsored by Arturia**. "Arturia" and "Pigments" are trademarks
@@ -28,6 +28,22 @@ existing output files are never overwritten.
 
 **Use exports from Pigments for importable output.** Raw library files are not PGTX
 packages. Renaming a raw file to `.pgtx` does not make it importable.
+
+## Supported software
+
+- **Tested: Arturia Pigments 7** (7.0.1.6772) presets and banks (`.pgtx`). Nothing else has
+  been tested.
+- **Analog Lab V banks (`.labx`)** use the same package layout. Pigments presets inside one
+  are edited, and presets for other engines in the same bank are left out of the output
+  (with a message), never modified. A few edited Pigments presets were reported to load in
+  Analog Lab V without an error; whether they behave correctly there has not been checked.
+- **Other Arturia synths** share the file container, but their modulator and knob names
+  differ and this tool does not know them, so they are not supported. Analog Lab V's own
+  presets use a similar naming convention with a different layout (a fixed grid of routes,
+  with long modulator names): see `ARTURIA_FORMAT_NOTES.md`. A non-Pigments preset is
+  refused with a clear message.
+- `--list-modulators` prints the modulator names Pigments uses, and `--list-targets` lists
+  the knob names found in your own presets.
 
 ## Quick start
 
@@ -69,7 +85,7 @@ Import menu**. Audition edited presets before relying on them.
 | `--min-depth V`, `--max-depth V` | raise depths below V up to V; lower depths above V down to V |
 | `--invert-depth` | flip polarity |
 | **Read-only** | |
-| `--list-routes`, `--list-targets`, `--list-recipes` | show routes, knob names, or recipes |
+| `--list-routes`, `--list-targets`, `--list-modulators`, `--list-recipes` | show routes, knob names, modulator names, or recipes |
 
 Option names are exact: abbreviations are rejected. The bank builder (`factory_bank.py`)
 uses `--bank-name` and `--output-file` (the one `.pgtx` file it creates).
@@ -78,8 +94,9 @@ uses `--bank-name` and `--output-file` (the one `.pgtx` file it creates).
 a depth option on its own applies to **every** route in each preset, and adding
 `--modulator AT` or `--target "F1 Cutoff"` narrows it.
 
-Known modulators: `AT`, `MW`, `Velo`, `KBD`, `EXP`, `S&H`, `Turing`, `Binary`, `Macro N`,
-`LFO N`, `Env N`, `Env VCA`, `Func N`, `Comb N`, `AudioSrcN`, `ControlSrcN`, `SrcN`.
+Known modulators (the names Pigments stores; run `--list-modulators` for descriptions): `AT`,
+`MW`, `Velo`, `KBD`, `EXP`, `Env VCA`, `Env 2`, `Env 3`, `LFO 1`-`3`, `Func 1`-`3`, `Turing`, `S&H`,
+`Binary`, `Comb 1`-`3`, `Macro 1`-`4`, plus `AudioSrcN`, `ControlSrcN`, `SrcN` in some presets.
 
 ### Route operations
 

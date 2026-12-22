@@ -10,6 +10,7 @@ import unittest
 from preset_alchemist.cli import main
 from preset_alchemist.products.pigments.factory_bank import main as bank_main
 from preset_alchemist.products.pigments.preset import Preset
+from preset_alchemist.products.pigments.rules import KNOWN_MODULATOR, MODULATORS
 from test_converter import fixture
 from test_packages import package
 
@@ -118,6 +119,37 @@ class OptionNameTests(Workspace):
         for text in ("knob", "parameter", "--path", "--modulator", "--target", "--re-route"):
             self.assertIn(text, out)
         self.assertNotIn("destination", out.lower())
+
+
+class PigmentsScopeTests(Workspace):
+    def test_help_and_version_say_it_is_tested_on_pigments_only(self):
+        _, out, _ = run(main, "--help")
+        flat = " ".join(out.split())
+        self.assertIn("Tested on Arturia Pigments 7", flat)
+        self.assertIn("only", flat)
+        self.assertIn("AT, MW, Velo, KBD, EXP, Env VCA", flat)       # the Pigments modulator names are in the usage text
+        self.assertIn("--list-targets", flat)                         # and knob names point at the listing option
+        _, out, _ = run(main, "--version")
+        self.assertIn("Tested on Arturia Pigments 7", out)
+
+    def test_list_modulators_matches_what_is_accepted(self):
+        code, out, _ = run(main, "--list-modulators")
+        self.assertEqual(code, 0)
+        shown = [line.split()[0] if not line.startswith(("Env VCA", "Env ", "LFO ", "Func ", "Comb ", "Macro "))
+                 else " ".join(line.split()[:2]) for line in out.splitlines()[:len(MODULATORS)]]
+        self.assertEqual(shown, [name for name, _ in MODULATORS])
+        for name, _ in MODULATORS:
+            with self.subTest(name):
+                self.assertTrue(KNOWN_MODULATOR.fullmatch(name))
+        self.assertIn("Tested on Arturia Pigments 7", out)
+        self.assertEqual(run(main, "--list-modulators", "--list-routes")[0], 2)
+
+    def test_a_non_pigments_preset_is_refused_clearly(self):
+        other = self.root / "Other"
+        other.write_bytes(b"22 serialization::archive 10 0 1 1 5 Other 0 0")
+        code, _, err = run(main, other, "--remove-route", "--modulator", "AT")
+        self.assertEqual(code, 1)
+        self.assertIn("only been tested on Arturia Pigments 7", err)
 
 
 class RecipeCliTests(Workspace):

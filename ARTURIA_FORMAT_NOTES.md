@@ -307,3 +307,41 @@ import in Pigments 7, while the same content stored uncompressed imported normal
 Writing an explicit depth equal to the file default (`Amount` `0.5`) imports and
 displays as 0.0 normally.
 
+## Analog Lab V: `.labx` packages and how routes are stored (read-only observations)
+
+Two files exported from Analog Lab V were examined. Nothing was edited.
+
+**Package.** A `.labx` is a ZIP of STORED entries laid out like a `.pgtx`:
+`<Product>/User/<Bank>/<Preset>`, plus a bank image such as `Factory.png`. One exported
+bank held `Analog Lab/User/Test/<preset>` and `Pigments/User/Test/Metal 808`. The Pigments
+entry parses with the Pigments 7 parser unchanged (3,154 numeric fields, 8 embedded assets,
+ordinary `Modulations_<knob>_<modulator>_<field>` keys). An Analog Lab entry does not: its
+preamble differs (bank, author, tags, description and part metadata come before the
+parameter table), so the Pigments parser reports an unrecognized layout.
+
+**Routes inside Analog Lab's own presets.** Keys follow the Pigments convention with a slot
+prefix for the hosted instrument:
+
+```text
+_Slot1_Modulations_VCF Freq_ModWheel_Amount = 0.61041534     (depth +0.221)
+_Slot1_Modulations_ARP Rate_Aftertouch_Amount = 0.5          (depth 0, unused)
+```
+
+- **Same depth encoding as Pigments**: `stored = (depth + 1) / 2`, so `0.5` is zero depth.
+- **A fixed grid, not a list.** Every modulator x knob pair the instrument offers is stored,
+  unused ones at `0.5`: 8 modulators x 96 knobs = 768 entries with 5 active in one preset,
+  5 x 37 = 185 entries with 6 active in the other. Pigments instead omits defaults.
+  So in Analog Lab nothing is inserted or deleted: adding a route sets a value, removing one
+  resets it to `0.5`, and moving or copying one writes its value to another existing key.
+- **Names are long and instrument-specific**: `Aftertouch` / `AfterTouch`, `ModWheel`,
+  `Keyboard`, `Velocity`, `LFO 2`, `LFO 3`, `Env 2`, `Mod Mixer`, `Seq Mod`, and knobs such
+  as `VCF Freq`, `DCO LFO Amount`, `Effects FX1 Dry/Wet`. They differ even between two
+  Analog Lab presets, depending on the hosted instrument.
+- **Other routing schemes exist alongside**: matrix-style entries
+  `_Slot1_ModMatrixAmount_Src1_Dest1` with numeric destination ids (`_Slot1_ModMatrixDest1`),
+  and macros stored as `MacroN_AmountN` with binary `MacroN_MappedN` records. Their id tables
+  are not decoded. `_Slot1_MPE Slide Dest` is a numeric destination.
+
+Not established: whether edited values load and behave correctly in Analog Lab V, and the
+fixed-grid names for any instrument beyond the two seen.
+

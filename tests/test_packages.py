@@ -84,6 +84,26 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(fields[b"Modulations_Pitch_AT_Amount"], b"0.1")
             self.assertEqual(fields[b"Modulations_Cutoff_AT_SideChain"], b"0.2")
 
+    def test_other_engines_presets_are_left_out_not_edited(self):
+        # An Analog Lab V bank (.labx) holds Pigments presets next to its own presets.
+        other = b"22 serialization::archive 10 0 7 0 7 8 Analog X 4 Test 0 0 0 0 0"
+        members = [
+            ("Analog Lab/User/Test/Native", other),
+            ("Pigments/User/Test/One", modded(b"One")),
+            ("Factory.png", assets([(b"Factory.png", b"\x89PNG")])[1:]),
+        ]
+        result = convert_package(package(members), operation=AT_RULE)
+        self.assertEqual([name for name, _ in result.converted], ["Pigments/User/Test/One_AT"])
+        self.assertEqual(result.skipped, [("Analog Lab/User/Test/Native", "not a Pigments preset (Analog Lab); only Pigments presets are edited")])
+        with zipfile.ZipFile(io.BytesIO(result.data)) as output:
+            self.assertEqual(output.namelist(), ["Pigments/User/Test/One_AT", "Factory.png"])
+        # Only another engine's presets: nothing to edit.
+        with self.assertRaisesRegex(PresetError, "No Pigments presets"):
+            convert_package(package(members[:1]), operation=AT_RULE)
+        # An unrecognized layout is still refused.
+        with self.assertRaises(PresetError):
+            convert_package(package([("Pigments/User/One", other), ("Pigments/User/T/One", modded())]), operation=AT_RULE)
+
     def test_conflicts_abort_bank_or_explicitly_omit_preset(self):
         bank = package([
             ("Pigments/User/Bank/Good", modded(b"Good")),

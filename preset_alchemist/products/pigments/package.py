@@ -77,6 +77,12 @@ def convert_package(data: bytes, *, operation: "Step | Recipe", skip_conflicts: 
                     # Native exports may include a serialized bank image such as
                     # Factory.png. It is an asset archive, not a preset.
                     validate_assets(b"\n" + payload, 0)
+                elif (payload.startswith(b"22 serialization::archive") and len(parts) == 4
+                      and parts[0] != "Pigments" and parts[1] in ("User", "Factory") and not info.is_dir()):
+                    # Another engine's preset, as in an Analog Lab V bank (.labx). This tool
+                    # only edits Pigments presets, so leave it out of the output.
+                    skipped.append((info.filename, f"not a Pigments preset ({parts[0]}); only Pigments presets are edited"))
+                    continue
                 elif payload.startswith(b"22 serialization::archive"):
                     # Don't silently pass through a preset in an unknown layout.
                     raise PresetError(f"Unsupported serialized member location: {info.filename}")

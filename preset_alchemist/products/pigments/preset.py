@@ -84,7 +84,7 @@ class Preset:
     @classmethod
     def parse(cls, data: bytes) -> Preset:
         if not data.startswith(PREFIX):
-            raise PresetError("Unsupported format: expected a raw Pigments 7 preset")
+            raise PresetError("Unsupported format: this tool has only been tested on Arturia Pigments 7 presets")
         reader = Reader(data, len(PREFIX))
         name = reader.string()
         name_end = reader.pos - 1
