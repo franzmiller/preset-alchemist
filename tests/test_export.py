@@ -8,7 +8,9 @@ from pathlib import Path, PurePosixPath
 import unittest
 import zipfile
 
-from pigments_at import PREFIX, Preset, convert_package, sized
+from preset_alchemist.core.boost import sized
+from preset_alchemist.products.pigments.package import convert_package
+from preset_alchemist.products.pigments.preset import PREFIX, Preset
 
 
 EXPORT = os.environ.get("PIGMENTS_TEST_EXPORT")

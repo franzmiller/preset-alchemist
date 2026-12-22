@@ -7,8 +7,10 @@ from pathlib import Path
 import unittest
 import zipfile
 
-from factory_bank import build_bank, header
-from pigments_at import Preset, PresetError, convert_package
+from preset_alchemist.errors import PresetError
+from preset_alchemist.products.pigments.factory_bank import build_bank, header
+from preset_alchemist.products.pigments.package import convert_package
+from preset_alchemist.products.pigments.preset import Preset
 
 
 COLLECTION = os.environ.get("PIGMENTS_TEST_PRESETS")

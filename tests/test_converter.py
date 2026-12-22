@@ -5,7 +5,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from pigments_at import PREFIX, Preset, PresetError, main, sized
+from preset_alchemist.cli import main
+from preset_alchemist.core.boost import sized
+from preset_alchemist.errors import PresetError
+from preset_alchemist.products.pigments.preset import PREFIX, Preset
 
 
 def fixture(extra=(), name=b"Example"):

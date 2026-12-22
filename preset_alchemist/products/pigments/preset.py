@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Parsing and conversion of a single raw Pigments 7 preset."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+import re
+
+from ...core.boost import Reader, sized
+from ...errors import PresetError, RouteConflict
+from .rules import DEFAULT_RULE, Rule, ROUTE_FIELDS
+
+PREFIX = b"22 serialization::archive 10 0 7 0 7 "
+PARAMETERS = re.compile(
+    rb" 0 0 0 7 0 0 0 0 0 0 (\d{1,12}) 0 0 0 "
+)
+
+ASSET_PREFIX = b"22 serialization::archive 10 0 0 "
+
+
+@dataclass(frozen=True)
+class Field:
+    key: bytes
+    value: bytes
+    start: int
+    key_end: int
+    end: int
+
+
+def validate_assets(data: bytes, pos: int) -> int:
+    """Validate the optional exported asset archive without decoding audio data."""
+    if not data[pos:].strip():
+        return 0
+    if data[pos:pos + 1] != b"\n" or not data.startswith(ASSET_PREFIX, pos + 1):
+        raise PresetError("Unexpected trailing archive data")
+    reader = Reader(data, pos + 1 + len(ASSET_PREFIX))
+    count = reader.number()
+    if count > len(data) // 4:
+        raise PresetError("Invalid embedded asset count")
+    if count == 0:
+        if data[reader.pos:].strip() != b"1":
+            raise PresetError("Unrecognized empty asset archive")
+        return 0
+    # Collection item version, followed by first-pair serialization metadata.
+    if [reader.token() for _ in range(3)] != [b"1", b"0", b"1"]:
+        raise PresetError("Unrecognized embedded asset archive")
+    for index in range(count):
+        reader.string()  # Asset paths may repeat; preserve their order and bytes.
+        size = reader.number()
+        reader.pos += size
+        if reader.pos > len(data):
+            raise PresetError("Truncated embedded asset")
+        if index < count - 1:
+            if data[reader.pos:reader.pos + 1] != b" ":
+                raise PresetError("Invalid embedded asset separator")
+            reader.pos += 1
+    if data[reader.pos:].strip():
+        raise PresetError("Unexpected data after embedded assets")
+    return count
+
+
+@dataclass
+class Preset:
+    data: bytes
+    name: bytes
+    name_end: int
+    fields: list[Field]
+    binary_start: int
+    archive_end: int
+    asset_count: int
+
+    @classmethod
+    def parse(cls, data: bytes) -> Preset:
+        if not data.startswith(PREFIX):
+            raise PresetError("Unsupported format: expected a raw Pigments 7 preset")
+        reader = Reader(data, len(PREFIX))
+        name = reader.string()
+        name_end = reader.pos - 1
+        match = PARAMETERS.search(data)
+        if match is None or match.start() < name_end:
+            raise PresetError("Unrecognized parameter-table layout")
+        reader.pos = match.end()
+        fields = []
+        keys = set()
+        count = int(match[1])
+        if count > len(data) // 4:
+            raise PresetError("Invalid parameter count")
+        for _ in range(count):
+            start = reader.pos
+            key = reader.string()
+            key_end = reader.pos - 1
+            value = reader.token()
+            try:
+                valid = math.isfinite(float(value))
+            except ValueError:
+                valid = False
+            if not valid or key in keys:
+                raise PresetError("Invalid or duplicate numeric parameter")
+            keys.add(key)
+            fields.append(Field(key, value, start, key_end, reader.pos - 1))
+        binary_start = reader.pos
+        blob_count = reader.number()
+        if reader.token() != b"0" or blob_count > len(data) // 4:
+            raise PresetError("Unrecognized binary-table layout")
+        # Older archives serialize first-entry class metadata explicitly. Newer
+        # archives reuse registered metadata and omit these two zero tokens.
+        if data[reader.pos:reader.pos + 4] == b"0 0 ":
+            reader.pos += 4
+        blob_keys = set()
+        for index in range(blob_count):
+            key = reader.string()
+            if key in blob_keys:
+                raise PresetError("Duplicate binary parameter")
+            blob_keys.add(key)
+            length = reader.number()
+            end = reader.pos + length
+            if end > len(data):
+                raise PresetError("Truncated binary parameter")
+            reader.pos = end
+            if index < blob_count - 1:
+                if data[reader.pos:reader.pos + 1] != b" ":
+                    raise PresetError("Invalid binary parameter separator")
+                reader.pos += 1
+        asset_count = validate_assets(data, reader.pos)
+        return cls(data, name, name_end, fields, binary_start, reader.pos, asset_count)
+
+    def convert(self, rule: Rule = DEFAULT_RULE) -> tuple[bytes | None, list[str]]:
+        suffix = rule.name_suffix.encode()
+        if self.name.endswith(suffix):
+            return None, [f"preset name already ends in {rule.name_suffix}"]
+        route, existing = rule.route(rule.source), rule.route(rule.target)
+        src_tag = b"_" + rule.source.encode() + b"_"
+        keys = {field.key for field in self.fields}
+        at_destinations = {
+            m[1] for key in keys if (m := existing.fullmatch(key))
+        }
+        edits = []
+        destinations = []
+        for field in self.fields:
+            match = route.fullmatch(field.key)
+            if match is None:
+                # Fail closed on newly encountered route properties for this source.
+                if field.key.startswith(b"Modulations_") and src_tag in field.key:
+                    raise PresetError(f"Unsupported {rule.source} route property")
+                continue
+            target = match[1] + b"_" + rule.target.encode() + b"_" + match[2]
+            if match[1] in at_destinations:
+                raise RouteConflict(
+                    f"Existing {rule.target} assignment conflicts with "
+                    + field.key.decode("utf-8", errors="replace")
+                )
+            # Pigments omits properties at their default, so a route at depth 0.0
+            # has no Amount key. Don't require one; just report each destination once.
+            destination_name = match[1][len(b"Modulations_"):].decode("utf-8", errors="replace")
+            if destination_name not in destinations:
+                destinations.append(destination_name)
+            edits.append((field.start, field.key_end, sized(target)))
+        if not edits:
+            return None, [f"no {rule.source} routes"]
+        edits.append((len(PREFIX), self.name_end, sized(self.name + suffix)))
+        result = self.data
+        for start, end, replacement in sorted(edits, reverse=True):
+            result = result[:start] + replacement + result[end:]
+        check = Preset.parse(result)
+        if check.data[check.binary_start:] != self.data[self.binary_start:]:
+            raise PresetError("Binary payload preservation check failed")
+        return result, destinations

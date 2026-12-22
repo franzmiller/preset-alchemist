@@ -10,8 +10,13 @@ from unittest import mock
 import zipfile
 import zlib
 
-import pigments_at
-from pigments_at import PREFIX, Preset, PresetError, convert_package, main, sized
+from preset_alchemist import cli
+from preset_alchemist.cli import main
+from preset_alchemist.core import package as core_package
+from preset_alchemist.core.boost import sized
+from preset_alchemist.errors import PresetError
+from preset_alchemist.products.pigments.package import convert_package
+from preset_alchemist.products.pigments.preset import PREFIX, Preset
 from test_converter import fixture
 from test_packages import modded, package
 
@@ -19,19 +24,19 @@ from test_packages import modded, package
 class LimitTests(unittest.TestCase):
     def test_too_many_entries(self):
         data = package([(f"Pigments/User/B/P{i}", modded(f"P{i}".encode())) for i in range(3)])
-        with mock.patch.object(pigments_at, "MAX_MEMBERS", 2), self.assertRaisesRegex(PresetError, "too many"):
+        with mock.patch.object(core_package, "MAX_MEMBERS", 2), self.assertRaisesRegex(PresetError, "too many"):
             convert_package(data)
 
     def test_entry_too_large_checked_before_reading(self):
         data = package([("Pigments/User/B/P", modded())])
-        with mock.patch.object(pigments_at, "MAX_MEMBER_BYTES", 10), \
+        with mock.patch.object(core_package, "MAX_MEMBER_BYTES", 10), \
                 mock.patch.object(zipfile.ZipFile, "read", side_effect=AssertionError("read before limit check")):
             with self.assertRaisesRegex(PresetError, "too large"):
                 convert_package(data)
 
     def test_total_size_limit(self):
         data = package([("Pigments/User/B/P", modded())])
-        with mock.patch.object(pigments_at, "MAX_TOTAL_BYTES", 10), self.assertRaisesRegex(PresetError, "exceeds"):
+        with mock.patch.object(core_package, "MAX_TOTAL_BYTES", 10), self.assertRaisesRegex(PresetError, "exceeds"):
             convert_package(data)
 
     def test_compression_bomb_rejected_without_decompressing(self):
@@ -47,7 +52,7 @@ class LimitTests(unittest.TestCase):
             path = Path(tmp) / "Big"
             path.write_bytes(fixture([(b"Modulations_Cutoff_Macro 1_Amount", b"1")]))
             err = io.StringIO()
-            with mock.patch.object(pigments_at, "MAX_INPUT_BYTES", 10), \
+            with mock.patch.object(cli, "MAX_INPUT_BYTES", 10), \
                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                 self.assertEqual(main([str(path)]), 1)
             self.assertIn("too large", err.getvalue())

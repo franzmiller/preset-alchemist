@@ -6,8 +6,11 @@ import tempfile
 import unittest
 import zipfile
 
-from factory_bank import build_bank, header, main, user_copy
-from pigments_at import PREFIX, Preset, PresetError, convert_package, sized
+from preset_alchemist.core.boost import sized
+from preset_alchemist.errors import PresetError
+from preset_alchemist.products.pigments.factory_bank import build_bank, header, main, user_copy
+from preset_alchemist.products.pigments.package import convert_package
+from preset_alchemist.products.pigments.preset import PREFIX, Preset
 from test_converter import fixture
 from test_packages import assets
 

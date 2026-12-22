@@ -5,7 +5,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from pigments_at import DEFAULT_RULE, Preset, PresetError, Rule, RouteConflict, main
+from preset_alchemist.cli import main
+from preset_alchemist.errors import PresetError, RouteConflict
+from preset_alchemist.products.pigments.preset import Preset
+from preset_alchemist.products.pigments.rules import DEFAULT_RULE, Rule
 from test_converter import fixture
 
 

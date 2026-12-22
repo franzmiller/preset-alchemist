@@ -5,8 +5,10 @@ from pathlib import Path
 import unittest
 import zipfile
 
-from factory_bank import header, user_copy
-from pigments_at import Preset, RouteConflict, convert_package
+from preset_alchemist.errors import RouteConflict
+from preset_alchemist.products.pigments.factory_bank import header, user_copy
+from preset_alchemist.products.pigments.package import convert_package
+from preset_alchemist.products.pigments.preset import Preset
 
 
 BANK = os.environ.get("PIGMENTS_TEST_BANK")

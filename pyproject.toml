@@ -13,8 +13,12 @@ keywords = ["arturia", "pigments", "synthesizer", "preset", "aftertouch", "mpe"]
 dependencies = []
 
 [project.scripts]
-pigments-at = "pigments_at:main"
-pigments-factory-bank = "factory_bank:main"
+preset-alchemist = "preset_alchemist.cli:main"
+pigments-at = "preset_alchemist.cli:main"
+pigments-factory-bank = "preset_alchemist.products.pigments.factory_bank:main"
 
 [tool.setuptools]
-py-modules = ["pigments_at", "factory_bank"]
+py-modules = ["pigments_at", "factory_bank"]  # compatibility entry points
+
+[tool.setuptools.packages.find]
+include = ["preset_alchemist*"]

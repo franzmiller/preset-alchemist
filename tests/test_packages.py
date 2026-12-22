@@ -6,9 +6,11 @@ import tempfile
 import unittest
 import zipfile
 
-from pigments_at import (
-    ASSET_PREFIX, Preset, PresetError, RouteConflict, convert_package, main, sized,
-)
+from preset_alchemist.cli import main
+from preset_alchemist.core.boost import sized
+from preset_alchemist.errors import PresetError, RouteConflict
+from preset_alchemist.products.pigments.package import convert_package
+from preset_alchemist.products.pigments.preset import ASSET_PREFIX, Preset
 from test_converter import fixture
 
 

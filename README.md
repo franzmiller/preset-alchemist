@@ -157,6 +157,18 @@ compare each copy with its factory original, checking for missing resources and
 matching sound. AT conversion is deliberately a separate step, so any copy/import
 issue is isolated.
 
+## Layout
+
+```
+preset_alchemist/
+  core/               product-agnostic: Boost-archive reader, ZIP limits and safe names
+  products/pigments/  Pigments 7 adapter: preset parsing, route rules, packages, bank builder
+  cli.py              command line
+pigments_at.py, factory_bank.py   thin entry points, so the commands above keep working
+```
+
+Another synth would add a sibling folder under `products/` and reuse `core/`.
+
 ## Development
 
 ```sh

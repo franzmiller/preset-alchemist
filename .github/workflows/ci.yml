@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Byte-compile
-        run: python -m compileall -q pigments_at.py factory_bank.py tests
+        run: python -m compileall -q preset_alchemist pigments_at.py factory_bank.py tests
       - name: Unit tests (synthetic fixtures only)
         run: python -m unittest discover -s tests -v
       - name: CLI smoke test
