@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Convert Macro 1/MPE routes to AT in Pigments 7 PGTX presets and banks."""
+"""Move modulation routes from one source to another in Pigments 7 PGTX presets and banks.
+
+Default: Macro 1 (MPE slide) -> AT (aftertouch). Use --source/--target for others."""
 
 from __future__ import annotations
 
@@ -19,7 +21,38 @@ PREFIX = b"22 serialization::archive 10 0 7 0 7 "
 PARAMETERS = re.compile(
     rb" 0 0 0 7 0 0 0 0 0 0 (\d+) 0 0 0 "
 )
-ROUTE = re.compile(rb"^(Modulations_.+)_Macro 1_(Amount|SideChain|SideChainAmount|Activated)$")
+ROUTE_FIELDS = rb"(Amount|SideChain|SideChainAmount|Activated)"
+# Modulation sources seen in Pigments 7 presets. Names never contain "_".
+KNOWN_SOURCE = re.compile(
+    r"AT|MW|Velo|KBD|EXP|S&H|Turing|Binary|Env VCA|(?:Macro|LFO|Env|Func|Comb) \d+|(?:AudioSrc|ControlSrc|Src)\d+"
+)
+
+
+@dataclass(frozen=True)
+class Rule:
+    """Move every route from one modulation source to another."""
+    source: str = "Macro 1"
+    target: str = "AT"
+    suffix: str | None = None  # appended to preset/file names; default "_" + target
+
+    def __post_init__(self):
+        for name in (self.source, self.target):
+            if not KNOWN_SOURCE.fullmatch(name):
+                raise PresetError(f"Unknown modulation source: {name!r}")
+        if self.source == self.target:
+            raise PresetError("Source and target must differ")
+        if self.suffix is not None and not re.fullmatch(r"[A-Za-z0-9_ -]+", self.suffix):
+            raise PresetError("Suffix may only contain letters, digits, space, '_' and '-'")
+
+    @property
+    def name_suffix(self) -> str:
+        return self.suffix if self.suffix is not None else "_" + self.target.replace(" ", "")
+
+    def route(self, source: str) -> re.Pattern:
+        return re.compile(rb"^(Modulations_.+)_" + re.escape(source.encode()) + b"_" + ROUTE_FIELDS + b"$")
+
+
+DEFAULT_RULE = Rule()
 ASSET_PREFIX = b"22 serialization::archive 10 0 0 "
 
 
@@ -170,37 +203,39 @@ class Preset:
         asset_count = validate_assets(data, reader.pos)
         return cls(data, name, name_end, fields, binary_start, reader.pos, asset_count)
 
-    def convert(self) -> tuple[bytes | None, list[str]]:
-        if self.name.endswith(b"_AT"):
-            return None, ["preset name already ends in _AT"]
+    def convert(self, rule: Rule = DEFAULT_RULE) -> tuple[bytes | None, list[str]]:
+        suffix = rule.name_suffix.encode()
+        if self.name.endswith(suffix):
+            return None, [f"preset name already ends in {rule.name_suffix}"]
+        route, existing = rule.route(rule.source), rule.route(rule.target)
+        src_tag = b"_" + rule.source.encode() + b"_"
         keys = {field.key for field in self.fields}
         at_destinations = {
-            key.rsplit(b"_AT_", 1)[0]
-            for key in keys if key.startswith(b"Modulations_") and b"_AT_" in key
+            m[1] for key in keys if (m := existing.fullmatch(key))
         }
         edits = []
         destinations = []
         for field in self.fields:
-            match = ROUTE.fullmatch(field.key)
+            match = route.fullmatch(field.key)
             if match is None:
-                # Fail closed on newly encountered Macro 1 route properties.
-                if field.key.startswith(b"Modulations_") and b"_Macro 1_" in field.key:
-                    raise PresetError("Unsupported Macro 1 route property")
+                # Fail closed on newly encountered route properties for this source.
+                if field.key.startswith(b"Modulations_") and src_tag in field.key:
+                    raise PresetError(f"Unsupported {rule.source} route property")
                 continue
-            target = match[1] + b"_AT_" + match[2]
+            target = match[1] + b"_" + rule.target.encode() + b"_" + match[2]
             if match[1] in at_destinations:
                 raise RouteConflict(
-                    "Existing AT assignment conflicts with "
+                    f"Existing {rule.target} assignment conflicts with "
                     + field.key.decode("utf-8", errors="replace")
                 )
             if match[2] == b"Amount":
                 destinations.append(match[1][len(b"Modulations_"):].decode("utf-8", errors="replace"))
-            elif match[1] + b"_Macro 1_Amount" not in keys:
-                raise PresetError("Macro 1 route property has no corresponding amount")
+            elif match[1] + src_tag + b"Amount" not in keys:
+                raise PresetError(f"{rule.source} route property has no corresponding amount")
             edits.append((field.start, field.key_end, sized(target)))
         if not edits:
-            return None, ["no Macro 1 routes"]
-        edits.append((len(PREFIX), self.name_end, sized(self.name + b"_AT")))
+            return None, [f"no {rule.source} routes"]
+        edits.append((len(PREFIX), self.name_end, sized(self.name + suffix)))
         result = self.data
         for start, end, replacement in sorted(edits, reverse=True):
             result = result[:start] + replacement + result[end:]
@@ -223,7 +258,7 @@ def safe_member_name(name: str) -> None:
         raise PresetError(f"Unsafe package member path: {name!r}")
 
 
-def convert_package(data: bytes, *, skip_conflicts: bool = False) -> PackageResult:
+def convert_package(data: bytes, *, skip_conflicts: bool = False, rule: Rule = DEFAULT_RULE) -> PackageResult:
     """Convert each preset in a PGTX ZIP, retaining its embedded resources.
 
     Output contains converted presets only. Unchanged presets are omitted to avoid
@@ -257,7 +292,7 @@ def convert_package(data: bytes, *, skip_conflicts: bool = False) -> PackageResu
                     found_presets += 1
                     preset = Preset.parse(payload)
                     try:
-                        result, routes = preset.convert()
+                        result, routes = preset.convert(rule)
                     except RouteConflict as exc:
                         if not skip_conflicts:
                             raise RouteConflict(f"{info.filename}: {exc}") from exc
@@ -267,7 +302,7 @@ def convert_package(data: bytes, *, skip_conflicts: bool = False) -> PackageResu
                         skipped.append((info.filename, routes[0]))
                         continue
                     payload = result
-                    destination = str(PurePosixPath(info.filename).with_name(parts[-1] + "_AT"))
+                    destination = str(PurePosixPath(info.filename).with_name(parts[-1] + rule.name_suffix))
                     converted.append((destination, routes))
                 elif payload.startswith(ASSET_PREFIX):
                     # Native exports may include a serialized bank image such as
@@ -295,8 +330,8 @@ def convert_package(data: bytes, *, skip_conflicts: bool = False) -> PackageResu
         raise PresetError(f"Invalid or unsupported PGTX package: {exc}") from exc
 
 
-def output_name(path: Path) -> str:
-    return path.stem + "_AT" + path.suffix if path.suffix else path.name + "_AT"
+def output_name(path: Path, suffix: str = "_AT") -> str:
+    return path.stem + suffix + path.suffix if path.suffix else path.name + suffix
 
 
 def write_new(target: Path, data: bytes) -> None:
@@ -321,8 +356,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("input", type=Path, help="PGTX preset/bank, raw preset, or folder (non-recursive)")
     parser.add_argument("--output", type=Path, help="output folder; defaults to the input folder")
     parser.add_argument("--dry-run", action="store_true", help="report conversions without writing")
+    parser.add_argument("--source", default="Macro 1", help='modulation source to move routes away from (default: "Macro 1")')
+    parser.add_argument("--target", default="AT", help='modulation source to move them to (default: "AT")')
+    parser.add_argument("--suffix", help="name suffix for outputs (default: _<target>, e.g. _AT)")
     parser.add_argument("--skip-conflicts", action="store_true", help="omit conflicting presets from PGTX banks instead of rejecting the whole bank")
     args = parser.parse_args(argv)
+    try:
+        rule = Rule(args.source, args.target, args.suffix)
+    except PresetError as exc:
+        parser.error(str(exc))
     if not args.input.exists():
         parser.error("input does not exist")
     paths = sorted(p for p in args.input.iterdir() if p.is_file()) if args.input.is_dir() else [args.input]
@@ -330,8 +372,8 @@ def main(argv: list[str] | None = None) -> int:
     converted = 0
     for path in paths:
         try:
-            if path.stem.endswith("_AT"):
-                print(f"SKIP {path.name}: already suffixed _AT")
+            if path.stem.endswith(rule.name_suffix):
+                print(f"SKIP {path.name}: already suffixed {rule.name_suffix}")
                 continue
             data = path.read_bytes()
             is_package = path.suffix.lower() == ".pgtx" or data.startswith(b"PK\x03\x04")
@@ -339,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"SKIP {path.name}: not a preset/package")
                 continue
             if is_package:
-                package = convert_package(data, skip_conflicts=args.skip_conflicts)
+                package = convert_package(data, skip_conflicts=args.skip_conflicts, rule=rule)
                 for member, reason in package.skipped:
                     print(f"SKIP {path.name} / {member}: {reason}")
                 result = package.data
@@ -351,12 +393,12 @@ def main(argv: list[str] | None = None) -> int:
                 summary = f"{len(package.converted)} preset(s) in PGTX package"
             else:
                 preset = Preset.parse(data)
-                result, routes = preset.convert()
+                result, routes = preset.convert(rule)
                 if result is None:
                     print(f"SKIP {path.name}: {routes[0]}")
                     continue
                 summary = f"{len(routes)} route(s): {', '.join(routes)} (raw output; not an importable PGTX)"
-            target = (args.output or path.parent) / output_name(path)
+            target = (args.output or path.parent) / output_name(path, rule.name_suffix)
             if target.exists():
                 raise PresetError(f"Output already exists: {target}")
             if not args.dry_run:

@@ -38,6 +38,25 @@ folder rather than overwriting it.
 Import the resulting `.pgtx` through **Pigments' Import menu**. The single-preset
 import check has been confirmed by the user; the new bank outputs await testing.
 
+### Any modulation source to any other
+
+The default rule is `Macro 1` -> `AT`. Use `--source` and `--target` to move every
+route from one modulation source to another, for example:
+
+```sh
+python pigments_at.py "My Bank.pgtx" --source "LFO 2" --target "Env 3"
+python pigments_at.py "My Bank.pgtx" --source AT --target "Macro 1"   # reverse
+python pigments_at.py "My Bank.pgtx" --source MW --target Velo --suffix _VeloMod
+```
+
+Known sources: `AT`, `MW`, `Velo`, `KBD`, `EXP`, `S&H`, `Turing`, `Binary`,
+`Macro N`, `LFO N`, `Env N`, `Env VCA`, `Func N`, `Comb N`, `AudioSrcN`,
+`ControlSrcN`, `SrcN`. Outputs get a suffix of `_<target>` (spaces removed) unless
+`--suffix` is given. The same safety rules apply: existing routes on the target
+source for the same destination are conflicts, and unknown route properties are
+errors. **Only Macro 1 -> AT has been import-tested in Pigments.** Other rules
+change the same stored keys but are untested, so audition results before use.
+
 ### Banks and conflicts
 
 - Bank package filenames gain `_AT`; their internal bank names are retained.
